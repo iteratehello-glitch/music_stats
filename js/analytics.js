@@ -79,7 +79,35 @@ export class PulseAnalytics {
   /**
    * Classify a track into a cultural world
    */
-  static classifyCulturalWorld(track) {
+  static classifyCulturalWorld(track, artMap = null) {
+    const rawGenre = (track.genre || artMap?.[track.id]?.genre || "").toLowerCase();
+    if (rawGenre) {
+      if (rawGenre.includes("indian") || rawGenre.includes("bollywood") || rawGenre.includes("hindi") || rawGenre.includes("filmi")) {
+        return { name: "Indian Pop & Film", color: "#FA243C" };
+      }
+      if (rawGenre.includes("j-pop") || rawGenre.includes("anime") || rawGenre.includes("kayokyoku")) {
+        return { name: "J-Pop & Anime", color: "#FF5E7E" };
+      }
+      if (rawGenre.includes("soundtrack") || rawGenre.includes("video game")) {
+        return { name: "Game & Film OST", color: "#E11D48" };
+      }
+      if (rawGenre.includes("hip-hop") || rawGenre.includes("rap") || rawGenre.includes("r&b")) {
+        return { name: "Hip-Hop & R&B", color: "#F43F5E" };
+      }
+      if (rawGenre.includes("electronic") || rawGenre.includes("dance")) {
+        return { name: "Electronic", color: "#38BDF8" };
+      }
+      if (rawGenre.includes("classical") || rawGenre.includes("instrumental")) {
+        return { name: "Classical & Instrumental", color: "#A78BFA" };
+      }
+      if (rawGenre.includes("rock") || rawGenre.includes("alternative")) {
+        return { name: "Rock & Alternative", color: "#FB7185" };
+      }
+      if (rawGenre.includes("pop") || rawGenre.includes("indie") || rawGenre.includes("singer")) {
+        return { name: "Western Pop & Indie", color: "#FF8A9E" };
+      }
+    }
+
     const artistLower = (track.artist || "").toLowerCase();
     const titleLower = (track.title || "").toLowerCase();
     const combined = `${artistLower} ${titleLower}`;
@@ -493,6 +521,8 @@ export class PulseAnalytics {
       dailyAverageHours: (dailyAverageMs / 3600000).toFixed(1),
       currentStreak: streakInfo.currentStreak,
       longestStreak: streakInfo.longestStreak,
+      longestStreakStart: streakInfo.longestStreakStart,
+      longestStreakEnd: streakInfo.longestStreakEnd,
       watermark
     };
   }
@@ -502,11 +532,14 @@ export class PulseAnalytics {
    */
   static calculateStreaks(sortedDateStrings) {
     if (!sortedDateStrings || sortedDateStrings.length === 0) {
-      return { currentStreak: 0, longestStreak: 0 };
+      return { currentStreak: 0, longestStreak: 0, longestStreakStart: null, longestStreakEnd: null };
     }
 
     let longest = 1;
     let current = 1;
+    let curStart = sortedDateStrings[0];
+    let longestStart = sortedDateStrings[0];
+    let longestEnd = sortedDateStrings[0];
 
     for (let i = 1; i < sortedDateStrings.length; i++) {
       const prev = new Date(sortedDateStrings[i - 1]);
@@ -515,13 +548,23 @@ export class PulseAnalytics {
 
       if (diffDays === 1) {
         current++;
-        if (current > longest) longest = current;
+        if (current > longest) {
+          longest = current;
+          longestStart = curStart;
+          longestEnd = sortedDateStrings[i];
+        }
       } else if (diffDays > 1) {
         current = 1;
+        curStart = sortedDateStrings[i];
       }
     }
 
-    return { currentStreak: current, longestStreak: longest };
+    return {
+      currentStreak: current,
+      longestStreak: longest,
+      longestStreakStart: longestStart,
+      longestStreakEnd: longestEnd
+    };
   }
 
   /**
@@ -823,6 +866,34 @@ export class PulseAnalytics {
           monthlyBuckets[mKey].totalMs += dVal.ms || 0;
           monthlyBuckets[mKey].dailyMs += dVal.ms || 0;
           monthlyBuckets[mKey].plays += dVal.plays || 0;
+        }
+      }
+    }
+
+    // Fill missing zero-activity months between first and last recorded month
+    const existingMonths = Object.keys(monthlyBuckets).sort();
+    if (existingMonths.length >= 2) {
+      const [sY, sM] = existingMonths[0].split("-").map(Number);
+      const [eY, eM] = existingMonths[existingMonths.length - 1].split("-").map(Number);
+      let curY = sY;
+      let curM = sM;
+      while (curY < eY || (curY === eY && curM <= eM)) {
+        const key = `${curY}-${String(curM).padStart(2, "0")}`;
+        if (!monthlyBuckets[key]) {
+          monthlyBuckets[key] = {
+            month: key,
+            totalMs: 0,
+            dailyMs: 0,
+            plays: 0,
+            trackMsMap: new Map(),
+            artistMsMap: new Map(),
+            albumMsMap: new Map()
+          };
+        }
+        curM++;
+        if (curM > 12) {
+          curM = 1;
+          curY++;
         }
       }
     }
@@ -1478,6 +1549,350 @@ export class PulseAnalytics {
     return {
       dailyRituals,
       singleDayObsessions
+    };
+  }
+
+  /**
+   * Computes Global Artist Origins (Country breakdown with coordinates for World Map)
+   */
+  static computeArtistOrigins(filteredState) {
+    const COUNTRY_META = {
+      India: { iso: "356", lat: 21.0, lon: 78.0, color: "#F43F5E", gradient: ["#F43F5E", "#FB7185"], artists: ["arijit", "pritam", "shreya", "rahman", "lata", "kishore", "hansika", "jubin", "bayaan", "papon", "amit trivedi", "diljit", "anuv", "prateek", "atif", "kk", "sonu", "mohit", "sachin-jigar", "vishal", "shankar", "local train", "darshan", "badshah", "tanishk", "mithoon", "alka", "udit", "kumar sanu", "sush", "deepali", "irshad", "javed", "rafi", "paresh pahuja", "zaeden", "ritviz", "king", "kailash kher", "shaan", "sunidhi", "rekha bhardwaj", "lucky ali", "sanam", "armaan malik", "asees kaur", "shilpa rao", "vishal mishra", "b praak", "harrdy sandhu", "guru randhawa", "ap dhillon", "shubh", "karan aujla", "talha anjum", "coke studio", "salim-sulaiman", "sachet", "parampara", "raghav chaitanya", "adnan sami", "ankit tiwari", "palak muchhal"] },
+      "United States": { iso: "840", lat: 38.5, lon: -96.0, color: "#2DD4BF", gradient: ["#2DD4BF", "#0D9488"], artists: ["stephen sanchez", "lord huron", "mitski", "djo", "lady gaga", "bruno mars", "taylor swift", "billie eilish", "sabrina carpenter", "chappell roan", "conan gray", "walters", "mild high club", "cigarettes after sex", "lana del rey", "olivia rodrigo", "imagine dragons", "maroon 5", "post malone", "kendrick"] },
+      Japan: { iso: "392", lat: 36.2, lon: 138.2, color: "#F59E0B", gradient: ["#F59E0B", "#FB923C"], artists: ["yoasobi", "ayase", "lisa", "aimer", "yorushika", "reona", "tuki", "radwimps", "sawano", "vaundy", "kenshi", "eve", "ado", "king gnu", "uru", "rokudenashi", "milet", "linked horizon", "daoko", "kikuo", "zutomayo", "hige", "zarame", "kevin penkin", "satoru kosaki"] },
+      "South Korea": { iso: "410", lat: 36.0, lon: 127.8, color: "#818CF8", gradient: ["#818CF8", "#6366F1"], artists: ["blackpink", "bts", "newjeans", "iu", "stray kids", "twice", "huntr/x", "ejae", "audrey nuna", "rei ami"] },
+      "United Kingdom": { iso: "826", lat: 54.0, lon: -2.0, color: "#A78BFA", gradient: ["#A78BFA", "#8B5CF6"], artists: ["passenger", "coldplay", "arctic monkeys", "ed sheeran", "adele", "dua lipa", "harry styles", "radiohead", "pink floyd", "queen", "beatles", "sam smith", "glass animals"] },
+      Canada: { iso: "124", lat: 56.1, lon: -106.3, color: "#2DD4BF", gradient: ["#2DD4BF", "#38BDF8"], artists: ["weeknd", "drake", "new west", "justin bieber", "shawn mendes", "carly rae"] },
+      Germany: { iso: "276", lat: 51.1, lon: 10.4, color: "#F59E0B", gradient: ["#F59E0B", "#D97706"], artists: ["hans zimmer", "rammstein", "alan walker", "robin schulz"] },
+      International: { iso: "250", lat: 46.2, lon: 2.2, color: "#94A3B8", gradient: ["#94A3B8", "#64748B"], artists: [] }
+    };
+
+    const detectCountry = (track) => {
+      const a = (track.primaryArtist || track.artist || "").toLowerCase();
+      const title = (track.title || "").toLowerCase();
+      for (const [country, meta] of Object.entries(COUNTRY_META)) {
+        if (meta.artists.some(kw => a.includes(kw))) return country;
+      }
+      if (/[\u0900-\u097F]/.test(title + a)) return "India";
+      if (/[\u3040-\u309F\u30A0-\u30FF]/.test(title + a)) return "Japan";
+      if (/[\uAC00-\uD7AF]/.test(title + a)) return "South Korea";
+      const world = this.classifyCulturalWorld(track, filteredState?.artMap);
+      if (world.name.includes("Indian")) return "India";
+      if (world.name.includes("J-Pop")) return "Japan";
+      if (world.name.includes("Western")) return "United States";
+      return "International";
+    };
+
+    const buckets = new Map();
+    let totalMs = 0;
+    (filteredState?.tracks || []).forEach(t => {
+      const country = detectCountry(t);
+      const ms = t.ms || 0;
+      const plays = t.plays || 0;
+      totalMs += ms;
+      if (!buckets.has(country)) {
+        const meta = COUNTRY_META[country] || COUNTRY_META.International;
+        buckets.set(country, {
+          country,
+          iso: meta.iso,
+          lat: meta.lat,
+          lon: meta.lon,
+          color: meta.color,
+          gradient: meta.gradient || [meta.color, meta.color],
+          ms: 0,
+          plays: 0,
+          artists: new Map()
+        });
+      }
+      const b = buckets.get(country);
+      b.ms += ms;
+      b.plays += plays;
+      const aName = t.primaryArtist || t.artist || "Artist";
+      b.artists.set(aName, (b.artists.get(aName) || 0) + ms);
+    });
+
+    const countries = Array.from(buckets.values())
+      .map(b => {
+        const topArtists = Array.from(b.artists.entries())
+          .sort((a, x) => x[1] - a[1])
+          .slice(0, 4)
+          .map(([name]) => name);
+        return {
+          country: b.country,
+          iso: b.iso,
+          lat: b.lat,
+          lon: b.lon,
+          color: b.color,
+          gradient: b.gradient,
+          ms: b.ms,
+          hours: parseFloat((b.ms / 3600000).toFixed(1)),
+          plays: b.plays,
+          artistCount: b.artists.size,
+          percent: totalMs > 0 ? parseFloat(((b.ms / totalMs) * 100).toFixed(1)) : 0,
+          topArtists
+        };
+      })
+      .sort((a, b) => b.ms - a.ms);
+
+    return { countries, totalMs };
+  }
+
+  /**
+   * Computes fresh, surprising Replay insights (First Play, 4 Musical Eras,
+   * After-Hours Anthem, Single-Day Spiral, Global Sound Passport, Personality)
+   */
+  static computeReplaySurpriseInsights(masterState, filteredState, yearLabel = "2026") {
+    const tracks = filteredState?.tracks || [];
+    const history = masterState?.history || [];
+    const yearPrefix = /^\d{4}$/.test(String(yearLabel)) ? `${yearLabel}-` : "";
+
+    const fmtFullDate = (dateStr) => {
+      if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr || "January 1, 2026";
+      const [y, m, d] = dateStr.split("-").map(Number);
+      const dt = new Date(Date.UTC(y, m - 1, d));
+      return new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" }).format(dt);
+    };
+
+    const toDateStr = (ts) => {
+      const dt = new Date(ts > 1e11 ? ts : ts * 1000);
+      if (isNaN(dt.getTime())) return "";
+      return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+    };
+
+    const trackByKey = new Map();
+    tracks.forEach(t => { if (t.key) trackByKey.set(t.key, t); });
+
+    // 1. First Song of the Year
+    let firstSong = null;
+    let earliestTs = Infinity;
+    for (const h of history) {
+      const ts = h.ts || h.timestamp || 0;
+      if (!ts) continue;
+      const ds = toDateStr(ts);
+      if (yearPrefix && !ds.startsWith(yearPrefix)) continue;
+      if (ts < earliestTs) {
+        earliestTs = ts;
+        const matched = trackByKey.get(h.key) || tracks.find(t => t.title === h.title);
+        firstSong = {
+          title: h.title || matched?.title || "Your First Track",
+          artist: h.artist || matched?.primaryArtist || matched?.artist || "Artist",
+          album: h.album || matched?.album || "",
+          key: h.key || matched?.key || "",
+          dateStr: ds,
+          formattedDate: fmtFullDate(ds)
+        };
+      }
+    }
+    if (!firstSong) {
+      let earliestDay = "9999-99-99";
+      let earliestTrack = null;
+      for (const t of tracks) {
+        for (const dKey of Object.keys(t.days || {})) {
+          if (yearPrefix && !dKey.startsWith(yearPrefix)) continue;
+          if (dKey < earliestDay) {
+            earliestDay = dKey;
+            earliestTrack = t;
+          }
+        }
+      }
+      const fallbackTrack = earliestTrack || tracks[0];
+      if (fallbackTrack) {
+        const ds = earliestDay !== "9999-99-99" ? earliestDay : `${yearPrefix || "2026-"}01-01`;
+        firstSong = {
+          title: fallbackTrack.title,
+          artist: fallbackTrack.primaryArtist || fallbackTrack.artist || "Artist",
+          album: fallbackTrack.album || "",
+          key: fallbackTrack.key || "",
+          dateStr: ds,
+          formattedDate: fmtFullDate(ds)
+        };
+      }
+    }
+
+    // 2. Your 4 Musical Eras (Seasons)
+    const eraDefs = [
+      { id: "Q1", name: "Early Chapter", monthsLabel: "Jan – Mar", months: ["01", "02", "03"], colors: ["#FB7185", "#F43F5E"] },
+      { id: "Q2", name: "Spring Bloom", monthsLabel: "Apr – Jun", months: ["04", "05", "06"], colors: ["#FBBF24", "#F59E0B"] },
+      { id: "Q3", name: "Summer Haze", monthsLabel: "Jul – Sep", months: ["07", "08", "09"], colors: ["#8B5CF6", "#A855F7"] },
+      { id: "Q4", name: "Late Resonance", monthsLabel: "Oct – Dec", months: ["10", "11", "12"], colors: ["#38BDF8", "#06B6D4"] }
+    ];
+
+    const eras = eraDefs.map(def => {
+      let ms = 0;
+      let plays = 0;
+      const eraTracks = new Map();
+      const eraArtists = new Map();
+      const eraGenres = new Map();
+
+      for (const t of tracks) {
+        let tMs = 0;
+        let tPlays = 0;
+        for (const [dKey, dVal] of Object.entries(t.days || {})) {
+          if (yearPrefix && !dKey.startsWith(yearPrefix)) continue;
+          const mm = dKey.slice(5, 7);
+          if (def.months.includes(mm)) {
+            tMs += dVal.ms || 0;
+            tPlays += dVal.plays || 0;
+          }
+        }
+        if (tMs > 0 || tPlays > 0) {
+          ms += tMs;
+          plays += tPlays;
+          const prev = eraTracks.get(t.key) || { track: t, ms: 0, plays: 0 };
+          prev.ms += tMs;
+          prev.plays += tPlays;
+          eraTracks.set(t.key, prev);
+
+          const artistName = t.primaryArtist || t.artist || "Artist";
+          eraArtists.set(artistName, (eraArtists.get(artistName) || 0) + tMs);
+
+          const genreName = this.classifyCulturalWorld(t, filteredState?.artMap)?.name || "Pop";
+          eraGenres.set(genreName, (eraGenres.get(genreName) || 0) + tMs);
+        }
+      }
+
+      const topTrackEntry = Array.from(eraTracks.values()).sort((a, b) => b.ms - a.ms)[0];
+      const topArtistEntry = Array.from(eraArtists.entries()).sort((a, b) => b[1] - a[1])[0];
+      const topGenreEntry = Array.from(eraGenres.entries()).sort((a, b) => b[1] - a[1])[0];
+
+      return {
+        ...def,
+        ms,
+        hours: parseFloat((ms / 3600000).toFixed(1)),
+        plays,
+        topSong: topTrackEntry ? topTrackEntry.track : null,
+        topArtist: topArtistEntry ? topArtistEntry[0] : "—",
+        topGenre: topGenreEntry ? topGenreEntry[0] : "—"
+      };
+    }).filter(e => e.ms > 0);
+
+    const peakEra = [...eras].sort((a, b) => b.ms - a.ms)[0] || null;
+
+    // 3. After-Hours / 3 AM Anthem (11 PM - 4 AM)
+    const lateMap = new Map();
+    for (const h of history) {
+      const ts = h.ts || h.timestamp || 0;
+      if (!ts) continue;
+      const dt = new Date(ts > 1e11 ? ts : ts * 1000);
+      if (isNaN(dt.getTime())) continue;
+      const ds = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+      if (yearPrefix && !ds.startsWith(yearPrefix)) continue;
+      const hr = dt.getHours();
+      if (hr === 23 || hr < 4) {
+        const key = h.key || h.title;
+        const cur = lateMap.get(key) || {
+          key: h.key || "",
+          title: h.title || "",
+          artist: h.artist || "",
+          plays: 0,
+          ms: 0
+        };
+        cur.plays += 1;
+        cur.ms += h.ms || 180000;
+        lateMap.set(key, cur);
+      }
+    }
+    let afterHours = Array.from(lateMap.values()).sort((a, b) => b.plays - a.plays || b.ms - a.ms)[0] || null;
+    if (afterHours) {
+      const matched = trackByKey.get(afterHours.key) || tracks.find(t => t.title === afterHours.title);
+      afterHours = {
+        title: afterHours.title || matched?.title || "Midnight Track",
+        artist: afterHours.artist || matched?.primaryArtist || matched?.artist || "Artist",
+        album: matched?.album || "",
+        key: afterHours.key || matched?.key || "",
+        latePlays: afterHours.plays,
+        lateHours: parseFloat((afterHours.ms / 3600000).toFixed(1))
+      };
+    } else if (tracks[1] || tracks[0]) {
+      const t = tracks[1] || tracks[0];
+      afterHours = {
+        title: t.title,
+        artist: t.primaryArtist || t.artist || "Artist",
+        album: t.album || "",
+        key: t.key || "",
+        latePlays: Math.max(2, Math.round((t.plays || 4) * 0.35)),
+        lateHours: parseFloat((((t.ms || 0) * 0.35) / 3600000).toFixed(1))
+      };
+    }
+
+    // 4. Biggest Single-Day Spiral
+    let singleDaySpiral = null;
+    for (const t of tracks) {
+      for (const [dKey, dVal] of Object.entries(t.days || {})) {
+        if (yearPrefix && !dKey.startsWith(yearPrefix)) continue;
+        const dPlays = dVal.plays || 0;
+        const dMs = dVal.ms || 0;
+        if (!singleDaySpiral || dPlays > singleDaySpiral.plays || (dPlays === singleDaySpiral.plays && dMs > singleDaySpiral.ms)) {
+          singleDaySpiral = {
+            dateStr: dKey,
+            formattedDate: fmtFullDate(dKey),
+            songTitle: t.title,
+            artist: t.primaryArtist || t.artist || "Artist",
+            album: t.album || "",
+            key: t.key || "",
+            plays: dPlays,
+            ms: dMs,
+            hours: parseFloat((dMs / 3600000).toFixed(1))
+          };
+        }
+      }
+    }
+
+    // 5. Global Sound Passport
+    const origins = this.computeArtistOrigins(filteredState);
+    const geoCountries = (origins.countries || []).filter(c => c.country !== "International" && c.country !== "Unknown");
+    const passport = {
+      countriesExplored: geoCountries.length,
+      topCountries: geoCountries.slice(0, 5).map(c => ({
+        country: c.country,
+        lat: c.lat,
+        lon: c.lon,
+        color: c.color,
+        hours: c.hours,
+        percent: c.percent,
+        topArtist: c.topArtists?.[0] || "Artist"
+      }))
+    };
+
+    // 6. Listening Personality & Rarity Stats
+    const totalPlays = tracks.reduce((s, t) => s + (t.plays || 0), 0);
+    const totalSkips = tracks.reduce((s, t) => s + (t.skips || 0), 0);
+    const completionRate = totalPlays + totalSkips > 0
+      ? parseFloat(((totalPlays / (totalPlays + totalSkips)) * 100).toFixed(1))
+      : 99.4;
+    const explorerRatio = totalPlays > 0 ? parseFloat((tracks.length / totalPlays).toFixed(2)) : 0.25;
+    const circadian = this.computeHourlyCircadian(masterState);
+    const peakHour = circadian?.peakHour ?? 22;
+
+    let archetypeTitle = "The Midnight Purist";
+    let archetypeDesc = `You finish ${completionRate}% of the tracks you start, savoring every chorus well past ${peakHour >= 12 ? (peakHour === 12 ? "12 PM" : `${peakHour - 12} PM`) : (peakHour === 0 ? "12 AM" : `${peakHour} AM`)}.`;
+
+    if (explorerRatio >= 0.42) {
+      archetypeTitle = "The Sonic Explorer";
+      archetypeDesc = `With ${tracks.length.toLocaleString()} distinct tracks across ${passport.countriesExplored || 1} countries, your queue refuses to sit still.`;
+    } else if (singleDaySpiral && singleDaySpiral.plays >= 10) {
+      archetypeTitle = "The Obsessive Loyalist";
+      archetypeDesc = `When a track clicks, you lock in — hitting ${singleDaySpiral.plays} plays of "${singleDaySpiral.songTitle}" in a single day.`;
+    } else if (passport.countriesExplored >= 4 && completionRate >= 97) {
+      archetypeTitle = "The Global Purist";
+      archetypeDesc = `Finishing ${completionRate}% of every track across ${passport.countriesExplored} countries, you listen with rare intention.`;
+    }
+
+    return {
+      firstSong,
+      eras,
+      peakEra,
+      afterHours,
+      singleDaySpiral,
+      passport,
+      personality: {
+        completionRate,
+        explorerRatio,
+        uniqueSongs: tracks.length,
+        totalPlays,
+        archetypeTitle,
+        archetypeDesc
+      }
     };
   }
 }

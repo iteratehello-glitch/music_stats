@@ -17,14 +17,42 @@ class ArtEngine {
     this.artistQueue = [];
     this.inFlightTrackSearches = new Set();
     this.inFlightArtistSearches = new Set();
-    this.failedTrackSearches = new Set();
-    this.failedArtistSearches = new Set();
+    this.failedTrackSearches = this.loadNegCache("mustats_neg_tracks_v1");
+    this.failedArtistSearches = this.loadNegCache("mustats_neg_artists_v1");
     this.subscribers = new Map(); // trackId -> Set of callback functions
     this.artistSubscribers = new Map(); // artistName -> Set of callback functions
     this.fallbackSvgUri = this.createDefaultFallbackSvg();
     if (typeof window !== "undefined") {
       window.__mustatsFallbackArt = this.fallbackSvgUri;
     }
+  }
+
+  loadNegCache(storageKey) {
+    const set = new Set();
+    if (typeof localStorage === "undefined") return set;
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (!raw) return set;
+      const parsed = JSON.parse(raw);
+      const now = Date.now();
+      const ttl = 7 * 24 * 60 * 60 * 1000; // 7-day TTL
+      for (const [id, ts] of Object.entries(parsed)) {
+        if (now - ts < ttl) set.add(id);
+      }
+    } catch (_) {}
+    return set;
+  }
+
+  markFailed(storageKey, set, id) {
+    if (!id) return;
+    set.add(id);
+    if (typeof localStorage === "undefined") return;
+    try {
+      const raw = localStorage.getItem(storageKey);
+      const parsed = raw ? JSON.parse(raw) : {};
+      parsed[id] = Date.now();
+      localStorage.setItem(storageKey, JSON.stringify(parsed));
+    } catch (_) {}
   }
 
   createDefaultFallbackSvg() {
@@ -181,7 +209,7 @@ class ArtEngine {
     const artist = track.primaryArtist || (track.artist ? track.artist.split(",")[0] : "");
     const searchTerm = `${cleanTitle} ${artist}`.trim();
     if (!searchTerm) {
-      this.failedTrackSearches.add(track.id);
+      this.markFailed("mustats_neg_tracks_v1", this.failedTrackSearches, track.id);
       return null;
     }
 
@@ -194,18 +222,19 @@ class ArtEngine {
       if (json.resultCount > 0 && json.results[0].artworkUrl100) {
         const hdArt = json.results[0].artworkUrl100.replace("100x100bb.jpg", "600x600bb.jpg");
         const previewUrl = json.results[0].previewUrl || null;
+        const genre = json.results[0].primaryGenreName || null;
 
         if (artCache) {
-          artCache[track.id] = { hdArt, previewUrl };
+          artCache[track.id] = { hdArt, previewUrl, genre };
         }
         await pulseDB.cacheArt(track.id, hdArt, previewUrl);
         this.notifyTrackSubscribers(track.id, hdArt, previewUrl);
-        return { hdArt, previewUrl };
+        return { hdArt, previewUrl, genre };
       } else {
-        this.failedTrackSearches.add(track.id);
+        this.markFailed("mustats_neg_tracks_v1", this.failedTrackSearches, track.id);
       }
     } catch (err) {
-      this.failedTrackSearches.add(track.id);
+      this.markFailed("mustats_neg_tracks_v1", this.failedTrackSearches, track.id);
     }
     return null;
   }
@@ -292,7 +321,7 @@ class ArtEngine {
       const script = document.createElement("script");
       const timeout = setTimeout(() => {
         cleanup();
-        this.failedArtistSearches.add(artistName);
+        this.markFailed("mustats_neg_artists_v1", this.failedArtistSearches, artistName);
         resolve(null);
       }, 3500);
 
@@ -320,7 +349,7 @@ class ArtEngine {
             return;
           }
         }
-        this.failedArtistSearches.add(artistName);
+        this.markFailed("mustats_neg_artists_v1", this.failedArtistSearches, artistName);
         resolve(null);
       };
 
@@ -329,7 +358,7 @@ class ArtEngine {
       )}&limit=1&output=jsonp&callback=${callbackName}`;
       script.onerror = () => {
         cleanup();
-        this.failedArtistSearches.add(artistName);
+        this.markFailed("mustats_neg_artists_v1", this.failedArtistSearches, artistName);
         resolve(null);
       };
 

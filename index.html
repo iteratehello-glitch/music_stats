@@ -1,48 +1,51 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>MuStats — Luxury Apple Music Observatory</title>
-  <meta name="description" content="Native Apple Music visionOS/macOS Liquid Glass music observatory." />
+ <meta charset="UTF-8" />
+ <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+ <title>MuStats — Luxury Apple Music Observatory</title>
+ <meta name="description" content="Native Apple Music visionOS/macOS Liquid Glass music observatory." />
 
-  <!-- PWA & Mobile Web App Meta -->
-  <link rel="manifest" href="manifest.json" />
-  <meta name="theme-color" content="#09090B" />
-  <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="MuStats" />
-  <link rel="apple-touch-icon" href="icons/icon-192.png" />
-  <link rel="icon" type="image/svg+xml" href="icons/icon.svg" />
-  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
+ <!-- PWA & Mobile Web App Meta -->
+ <link rel="manifest" href="manifest.json" />
+ <meta name="theme-color" content="#09090B" />
+ <meta name="mobile-web-app-capable" content="yes" />
+ <meta name="apple-mobile-web-app-capable" content="yes" />
+ <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+ <meta name="apple-mobile-web-app-title" content="MuStats" />
+ <link rel="apple-touch-icon" href="icons/icon-192.png" />
+ <link rel="icon" type="image/svg+xml" href="icons/icon.svg" />
+ <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
 
-  <!-- Fonts & Stylesheet -->
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="css/style.css" />
+ <!-- Fonts & Stylesheet -->
+ <link rel="preconnect" href="https://fonts.googleapis.com" />
+ <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+ <link rel="preconnect" href="https://is1-ssl.mzstatic.com" crossorigin />
+ <link rel="stylesheet" href="css/style.css" />
 
-  <!-- External High-Performance Libraries -->
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.min.js"></script>
-  <script src="https://unpkg.com/lucide@latest"></script>
-  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+ <!-- External High-Performance Libraries -->
+ <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.min.js"></script>
+ <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
+ <script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"></script>
+ <script src="https://unpkg.com/lucide@latest"></script>
+ <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
 </head>
 <body>
 
-  <!-- Ambient Blurred Crimson/Rose Mesh -->
-  <div class="ambient-mesh">
+ <!-- Ambient Blurred Crimson/Rose Mesh -->
+ <div class="ambient-mesh">
     <div class="mesh-blob-1"></div>
     <div class="mesh-blob-2"></div>
-  </div>
+ </div>
 
-  <!-- Hidden File Input for Backup Upload -->
-  <input type="file" id="global-file-input" accept=".json" class="hidden" />
+ <!-- Hidden File Input for Backup Upload -->
+ <input type="file" id="global-file-input" accept=".json" class="hidden" />
 
-  <!-- Floating GitHub Heatmap Tooltip -->
-  <div class="gh-floating-tooltip" id="gh-tooltip"></div>
+ <!-- Floating GitHub Heatmap Tooltip -->
+ <div class="gh-floating-tooltip" id="gh-tooltip"></div>
 
-  <!-- App Shell -->
-  <div class="app-shell" id="app-shell-root">
+ <!-- App Shell -->
+ <div class="app-shell" id="app-shell-root">
 
     <!-- Desktop Left Glass Sidebar (>= 768px, 220px wide) -->
     <aside class="glass-sidebar">
@@ -96,7 +99,7 @@
         </div>
 
         <button class="btn-sidebar-replay" id="btn-sidebar-replay" title="Experience MuStats Replay '26 Story">
-          <span>✨ Replay '26 Story</span>
+          <span> Replay '26 Story</span>
         </button>
 
         <button class="btn-sidebar-secondary" id="btn-sidebar-update">
@@ -154,18 +157,31 @@
               <span>Install App</span>
             </button>
 
-            <div class="header-synced-pill" id="header-synced-pill">Synced: Today</div>
+            <div class="header-synced-pill desktop-only-action" id="header-synced-pill">Synced: Today</div>
 
-            <button class="btn-header-update" id="btn-header-update">
+            <button class="btn-header-update desktop-only-action" id="btn-header-update">
               <span>+ Update Backup</span>
+            </button>
+
+            <button class="btn-mobile-replay mobile-only-action" id="btn-mobile-replay" title="Replay '26 Story">
+              <span> Replay</span>
+            </button>
+            <button class="btn-mobile-more mobile-only-action" id="btn-mobile-more" title="Backup & Settings" aria-label="Menu">
+              <span>⋯</span>
             </button>
           </div>
         </div>
       </header>
 
+      <!-- Demo Mode Banner -->
+      <div class="demo-mode-banner hidden" id="demo-mode-banner">
+        <span> <strong>Demo Mode</strong> — Exploring sample archive</span>
+        <button class="btn-demo-load" onclick="document.getElementById('global-file-input').click()">Load Your Backup</button>
+      </div>
+
       <!-- Empty State Hero (If DB is empty) -->
       <div class="empty-state-card glass-container hidden" id="initial-empty-dropzone">
-        <div style="font-size: 44px; margin-bottom: 14px;">🌌</div>
+        <div style="font-size: 44px; margin-bottom: 14px;"></div>
         <h2 style="font-size: 24px; font-weight: 700; margin-bottom: 8px;">Welcome to MuStats</h2>
         <p style="color: var(--text-secondary); font-size: 14px; max-width: 440px; margin: 0 auto 24px; line-height: 1.5;">
           A native Apple Music Liquid Glass observatory for your raw <code>bitchord-backup-*.json</code> files.
@@ -173,6 +189,9 @@
         <div style="display:flex; flex-direction:column; gap:12px; align-items:center;">
           <button class="btn-header-update" onclick="document.getElementById('global-file-input').click()" style="padding:12px 28px; font-size:14px; font-weight:600;">
             <span>+ Select bitchord-backup.json</span>
+          </button>
+          <button class="btn-sidebar-secondary" id="btn-explore-demo" style="width:auto; padding:10px 24px; font-size:13.5px; border-color:rgba(250,36,60,0.45); color:#FF6B81;">
+            <span> Explore Demo Archive</span>
           </button>
           <span style="font-size:12px; color:var(--text-tertiary); margin-top:2px;">or drag & drop backup file anywhere</span>
         </div>
@@ -207,26 +226,26 @@
 
             <!-- Monthly Subnav -->
             <div class="subnav-time-bar hidden" id="subnav-monthly-bar">
-              <button class="stepper-nav-btn" id="btn-global-month-prev" title="Previous Month">❮</button>
+              <button class="stepper-nav-btn" id="btn-global-month-prev" title="Previous Month" aria-label="Previous Month"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg></button>
               <div class="months-pill-strip" id="global-months-pill-strip"></div>
-              <button class="stepper-nav-btn" id="btn-global-month-next" title="Next Month">❯</button>
+              <button class="stepper-nav-btn" id="btn-global-month-next" title="Next Month" aria-label="Next Month"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></button>
               <select class="nav-jump-select" id="global-month-jump-select" title="Jump to any Month & Year"></select>
             </div>
 
             <!-- Weekly Subnav (5-Week Rolling Window) -->
             <div class="subnav-time-bar hidden" id="subnav-weekly-bar">
-              <button class="stepper-nav-btn" id="btn-global-week-prev" title="Previous Week">❮</button>
+              <button class="stepper-nav-btn" id="btn-global-week-prev" title="Previous Week" aria-label="Previous Week"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg></button>
               <div class="weekly-5pack-strip" id="global-weekly-pills-strip"></div>
-              <button class="stepper-nav-btn" id="btn-global-week-next" title="Next Week">❯</button>
+              <button class="stepper-nav-btn" id="btn-global-week-next" title="Next Week" aria-label="Next Week"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></button>
               <div class="daily-page-indicator" id="global-week-page-indicator">1 of 4</div>
               <select class="nav-jump-select" id="global-week-jump-select" title="Jump directly to any week"></select>
             </div>
 
             <!-- Daily Subnav (5-Date Rolling Window + Instant Calendar & Month Jump) -->
             <div class="subnav-time-bar hidden" id="subnav-daily-bar">
-              <button class="stepper-nav-btn" id="btn-global-day-prev" title="Previous Day">❮</button>
+              <button class="stepper-nav-btn" id="btn-global-day-prev" title="Previous Day" aria-label="Previous Day"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg></button>
               <div class="daily-5pack-strip" id="global-daily-pills-strip"></div>
-              <button class="stepper-nav-btn" id="btn-global-day-next" title="Next Day">❯</button>
+              <button class="stepper-nav-btn" id="btn-global-day-next" title="Next Day" aria-label="Next Day"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></button>
               <div class="daily-page-indicator" id="global-day-page-indicator">18 of 18</div>
               <div class="daily-jump-controls">
                 <input type="date" class="nav-date-picker" id="global-day-date-picker" title="Jump to any specific date" />
@@ -320,37 +339,66 @@
               </div>
             </div>
 
-            <!-- All-Time Cumulative Growth & Daily Horizon Area Curve -->
-            <div class="glass-container">
+            <!-- Consolidated Listening Horizon Card (Monthly | Daily | Cumulative) -->
+            <div class="glass-container" id="ln-horizon-card">
               <div class="section-card-header">
                 <div>
-                  <h3 class="section-card-title">All-Time Cumulative Growth & Daily Horizon</h3>
-                  <span class="section-card-sub">Daily listening hours with smooth spline curve</span>
+                  <h3 class="section-card-title" id="ln-horizon-title">Listening Horizon</h3>
+                  <span class="section-card-sub" id="ln-horizon-subtitle">Trajectory across recorded months</span>
                 </div>
-                <button class="btn-section-jump" data-target-tab="time-rhythm" title="View in Time & Rhythm Tab">
-                  <span>Rhythm Matrix</span> <span class="jump-arrow">↗</span>
-                </button>
+                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                  <div class="view-mode-pill-toggle" id="ln-horizon-mode-toggle">
+                    <button class="view-toggle-btn active" data-horizon="monthly">Monthly</button>
+                    <button class="view-toggle-btn" data-horizon="daily">Daily</button>
+                    <button class="view-toggle-btn" data-horizon="cumulative">Cumulative</button>
+                  </div>
+                  <button class="btn-sidebar-secondary" id="btn-toggle-month-metric" style="width:auto; padding:4px 12px;">
+                    Metric: Hours
+                  </button>
+                </div>
               </div>
-              <div class="chart-responsive-box" style="height: 280px;">
+              <div class="chart-responsive-box" id="horizon-box-monthly" style="height: 260px;">
+                <canvas id="chart-monthly-horizon"></canvas>
+              </div>
+              <div class="chart-responsive-box hidden" id="horizon-box-daily" style="height: 260px;">
                 <canvas id="chart-listen-now-daily"></canvas>
               </div>
             </div>
 
-            <!-- Moved from Rhythm: Monthly & Yearly Horizon Trajectory -->
-            <div class="glass-container">
-              <div class="section-card-header">
-                <div>
-                  <h3 class="section-card-title">Monthly & Yearly Horizon</h3>
-                  <span class="section-card-sub">Trajectory across recorded months</span>
+            <!-- Interactive Modules Grid: Top Artists -> Most Streamed Songs & Genre Donut Drill-Down -->
+            <div class="interactive-modules-grid">
+              <!-- Module 1: Top Artists -> Most Streamed Songs Explorer -->
+              <div class="glass-container">
+                <div class="section-card-header">
+                  <div>
+                    <h3 class="section-card-title">Most Streamed Songs</h3>
+                    <span class="section-card-sub">Tap an artist below to filter their top tracks</span>
+                  </div>
                 </div>
-                <button class="btn-sidebar-secondary" id="btn-toggle-month-metric" style="width:auto; padding:4px 12px;">
-                  Metric: Hours
-                </button>
+                <div class="artist-avatar-strip" id="ln-artist-explorer-strip"></div>
+                <div class="most-streamed-bars" id="ln-most-streamed-bars"></div>
               </div>
-              <div class="chart-responsive-box" style="height: 240px;">
-                <canvas id="chart-monthly-horizon"></canvas>
+
+              <!-- Module 2: My Taste, My Style Genre Donut + Drill-Down -->
+              <div class="glass-container">
+                <div class="section-card-header">
+                  <div>
+                    <h3 class="section-card-title">My Taste, My Style</h3>
+                    <span class="section-card-sub">Click any genre to inspect top albums</span>
+                  </div>
+                </div>
+                <div class="taste-donut-layout">
+                  <div class="taste-donut-canvas-wrap">
+                    <canvas id="chart-taste-donut"></canvas>
+                  </div>
+                  <div class="taste-legend-list" id="ln-taste-legend-list"></div>
+                </div>
+                <div class="taste-drilldown-card" id="ln-taste-drilldown-card"></div>
               </div>
             </div>
+
+            <!-- Module 3: Milestone Highlight Banner -->
+            <div class="milestone-highlight-banner" id="ln-milestone-banner"></div>
 
             <!-- Moved from Rhythm: Circadian Curve & Weekly Rhythm Bars (2-Column Grid) -->
             <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap:20px;">
@@ -358,7 +406,7 @@
                 <div class="section-card-header">
                   <div>
                     <h3 class="section-card-title">24-Hour Circadian Rhythm</h3>
-                    <span class="section-card-sub">Hourly distribution for selected timeframe</span>
+                    <span class="section-card-sub">When you press play most</span>
                   </div>
                   <span class="badge-circadian-peak" id="badge-circadian-peak">Night Owl</span>
                 </div>
@@ -434,7 +482,7 @@
               <div class="section-card-header">
                 <div>
                   <h3 class="section-card-title">Song Loyalty vs. Binge Matrix</h3>
-                  <span class="section-card-sub">Daily Rituals (consistent multi-day play) vs. Single-Day Obsessions (intense one-day binging)</span>
+                  <span class="section-card-sub">Tracks you return to daily vs. songs you played nonstop in one sitting</span>
                 </div>
                 <button class="btn-section-jump" data-target-tab="songs-albums" title="Inspect library songs and consistent gems">
                   <span>View All Songs</span> <span class="jump-arrow">↗</span>
@@ -442,11 +490,11 @@
               </div>
               <div class="loyalty-binge-grid">
                 <div class="loyalty-col">
-                  <h4 class="loyalty-subheading">🌿 Daily Rituals (Multi-Day Consistency)</h4>
+                  <h4 class="loyalty-subheading"> Daily Rituals (Multi-Day Consistency)</h4>
                   <div class="loyalty-list" id="loyalty-rituals-list"></div>
                 </div>
                 <div class="loyalty-col">
-                  <h4 class="loyalty-subheading">⚡ Single-Day Obsessions (Concentrated Binges)</h4>
+                  <h4 class="loyalty-subheading"> Single-Day Obsessions (Concentrated Binges)</h4>
                   <div class="loyalty-list" id="loyalty-obsessions-list"></div>
                 </div>
               </div>
@@ -481,7 +529,7 @@
             <div class="hero-compact-grid">
               <div class="glass-card hero-compact-card" id="ln-month-hero-artist">
                 <div class="hero-thumb-wrap">
-                  <img class="hero-thumb-img" id="ln-month-artist-img" src="" alt="Top Artist of Month" />
+                  <img class="hero-thumb-img" id="ln-month-artist-img" src="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 1 1%27%3E%3C/svg%3E" alt="Top Artist of Month" />
                 </div>
                 <div class="hero-meta-wrap">
                   <span class="hero-tag">MONTH #1 ARTIST</span>
@@ -492,7 +540,7 @@
 
               <div class="glass-card hero-compact-card" id="ln-month-hero-song">
                 <div class="hero-thumb-wrap">
-                  <img class="hero-thumb-img" id="ln-month-song-img" src="" alt="Top Song of Month" />
+                  <img class="hero-thumb-img" id="ln-month-song-img" src="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 1 1%27%3E%3C/svg%3E" alt="Top Song of Month" />
                   <div class="hero-thumb-play" id="ln-month-song-play-btn" title="Play Preview">▶</div>
                 </div>
                 <div class="hero-meta-wrap">
@@ -504,7 +552,7 @@
 
               <div class="glass-card hero-compact-card" id="ln-month-hero-album">
                 <div class="hero-thumb-wrap">
-                  <img class="hero-thumb-img" id="ln-month-album-img" src="" alt="Top Album of Month" />
+                  <img class="hero-thumb-img" id="ln-month-album-img" src="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 1 1%27%3E%3C/svg%3E" alt="Top Album of Month" />
                 </div>
                 <div class="hero-meta-wrap">
                   <span class="hero-tag">MONTH #1 ALBUM</span>
@@ -601,7 +649,7 @@
             <div class="month-hero-top3-grid">
               <div class="glass-card hero-compact-card" id="ln-week-hero-artist">
                 <div class="hero-thumb-wrap">
-                  <img class="hero-thumb-img" id="ln-week-artist-img" src="" alt="Top Artist of Week" />
+                  <img class="hero-thumb-img" id="ln-week-artist-img" src="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 1 1%27%3E%3C/svg%3E" alt="Top Artist of Week" />
                 </div>
                 <div class="hero-meta-wrap">
                   <span class="hero-tag">WEEK #1 ARTIST</span>
@@ -612,7 +660,7 @@
 
               <div class="glass-card hero-compact-card" id="ln-week-hero-song">
                 <div class="hero-thumb-wrap">
-                  <img class="hero-thumb-img" id="ln-week-song-img" src="" alt="Top Song of Week" />
+                  <img class="hero-thumb-img" id="ln-week-song-img" src="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 1 1%27%3E%3C/svg%3E" alt="Top Song of Week" />
                   <div class="hero-thumb-play" id="ln-week-song-play-btn" title="Play Preview">▶</div>
                 </div>
                 <div class="hero-meta-wrap">
@@ -624,7 +672,7 @@
 
               <div class="glass-card hero-compact-card" id="ln-week-hero-album">
                 <div class="hero-thumb-wrap">
-                  <img class="hero-thumb-img" id="ln-week-album-img" src="" alt="Top Album of Week" />
+                  <img class="hero-thumb-img" id="ln-week-album-img" src="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 1 1%27%3E%3C/svg%3E" alt="Top Album of Week" />
                 </div>
                 <div class="hero-meta-wrap">
                   <span class="hero-tag">WEEK #1 ALBUM</span>
@@ -761,9 +809,9 @@
           <!-- Dedicated Time Navigator Bar at Top of Tab -->
           <div class="glass-container time-navigator-bar">
             <div class="month-stepper-wrap">
-              <button class="stepper-nav-btn" id="btn-month-prev" title="Previous Month">❮</button>
+              <button class="stepper-nav-btn" id="btn-month-prev" title="Previous Month" aria-label="Previous Month"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg></button>
               <div class="months-pill-strip" id="months-pill-strip"></div>
-              <button class="stepper-nav-btn" id="btn-month-next" title="Next Month">❯</button>
+              <button class="stepper-nav-btn" id="btn-month-next" title="Next Month" aria-label="Next Month"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></button>
             </div>
 
             <div class="view-mode-pill-toggle" id="heatmap-view-toggle">
@@ -834,8 +882,8 @@
             <div class="month-calendar-cover-view hidden" id="month-calendar-cover-view">
               <div class="cal-subview-bar">
                 <div class="view-mode-pill-toggle" id="cal-subview-toggle">
-                  <button class="view-toggle-btn active" data-cal-subview="grid">📅 Calendar Grid</button>
-                  <button class="view-toggle-btn" data-cal-subview="gallery">🖼️ Daily Anthem Gallery</button>
+                  <button class="view-toggle-btn active" data-cal-subview="grid"> Calendar Grid</button>
+                  <button class="view-toggle-btn" data-cal-subview="gallery"> Daily Anthem Gallery</button>
                 </div>
                 <span class="cal-subview-hint">Tap any day to inspect full discography</span>
               </div>
@@ -901,8 +949,8 @@
               </div>
               <div class="constellation-header-controls">
                 <div class="view-mode-pill-toggle" id="constellation-view-toggle">
-                  <button class="view-toggle-btn active" data-constellation-view="canvas">🌌 Orbit System</button>
-                  <button class="view-toggle-btn" data-constellation-view="collabs">🤝 Top Collaborations</button>
+                  <button class="view-toggle-btn active" data-constellation-view="canvas"> Orbit System</button>
+                  <button class="view-toggle-btn" data-constellation-view="collabs"> Top Collaborations</button>
                 </div>
                 <div class="constellation-legend" id="constellation-legend">
                   <span class="constellation-legend-item">
@@ -922,13 +970,36 @@
             </div>
             <div class="artist-constellation-wrap" id="constellation-canvas-wrap">
               <canvas id="artist-constellation-canvas" style="width:100%; height:100%; display:block;"></canvas>
-              <div class="constellation-hover-banner" id="constellation-hover-banner">
-                <span class="constellation-banner-icon">✨</span>
-                <span class="constellation-banner-text" id="constellation-banner-text">Hover an artist or connection line to reveal musical collaborations &amp; shared tracks</span>
-              </div>
+            </div>
+            <!-- Dedicated Inspector Bar Below Canvas (Never overlaps graph nodes) -->
+            <div class="constellation-inspector-bar" id="constellation-hover-banner">
+              <span class="constellation-banner-text" id="constellation-banner-text">Hover or tap any artist to highlight collaborations and inspect shared tracks</span>
             </div>
             <!-- Mobile-Friendly Collaborations List View -->
             <div class="constellation-collabs-view hidden" id="constellation-collabs-view"></div>
+          </div>
+
+          <!-- Global Artist Origins: Interactive World Map + Country Listening Chart -->
+          <div class="glass-container" id="artists-world-origins-card">
+            <div class="section-card-header">
+              <div>
+                <h3 class="section-card-title">Global Artist Origins</h3>
+                <span class="section-card-sub">Geographic footprint of your artists · Hover or tap any country marker</span>
+              </div>
+              <span class="badge-circadian-peak" id="badge-top-country">Top Origin: India</span>
+            </div>
+            <div class="world-origins-grid">
+              <div class="world-map-wrap" id="artists-world-map-wrap">
+                <canvas id="artists-world-map-canvas" style="width:100%; height:100%; display:block;"></canvas>
+                <div class="world-map-tooltip hidden" id="world-map-tooltip"></div>
+              </div>
+              <div class="world-country-chart-wrap">
+                <div style="position:relative; height:260px; width:100%;">
+                  <canvas id="chart-artist-countries"></canvas>
+                </div>
+                <div class="world-country-list" id="artists-country-breakdown-list"></div>
+              </div>
+            </div>
           </div>
 
           <!-- Top 3 Podium Cards -->
@@ -962,12 +1033,12 @@
               <div class="time-segmented-pill" id="library-view-switcher">
                 <button class="time-pill-btn active" data-subtab="all-songs">Songs</button>
                 <button class="time-pill-btn" data-subtab="albums">Albums</button>
-                <button class="time-pill-btn" data-subtab="consistent">🌿 Daily Rituals</button>
-                <button class="time-pill-btn" data-subtab="obsessions">⚡ Single-Day Obsessions</button>
-                <button class="time-pill-btn" data-subtab="skipped">⚠️ Skipped / Partial</button>
+                <button class="time-pill-btn" data-subtab="consistent"> Daily Rituals</button>
+                <button class="time-pill-btn" data-subtab="obsessions"> Single-Day Obsessions</button>
+                <button class="time-pill-btn" data-subtab="skipped"> Skipped / Partial</button>
               </div>
               <div class="library-scope-indicator" id="library-scope-indicator">
-                ⚡ Scope: All-Time
+                 Scope: All-Time
               </div>
             </div>
 
@@ -976,7 +1047,7 @@
               <div class="library-search-box">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
                 <input type="text" id="library-search-input" placeholder="Search by song, artist, or album..." />
-                <button id="library-search-clear" class="btn-clear-search hidden">✕</button>
+                <button id="library-search-clear" class="btn-clear-search hidden"></button>
               </div>
 
               <!-- Custom Apple Music Liquid Glass Select Component -->
@@ -991,27 +1062,27 @@
                 <div class="glass-select-menu hidden" id="sort-dropdown-menu" role="listbox">
                   <div class="glass-select-option active" data-value="hours-desc" role="option">
                     <span>Most Listened (Hours)</span>
-                    <span class="select-check">✓</span>
+                    <span class="select-check"></span>
                   </div>
                   <div class="glass-select-option" data-value="plays-desc" role="option">
                     <span>Most Played (Plays)</span>
-                    <span class="select-check">✓</span>
+                    <span class="select-check"></span>
                   </div>
                   <div class="glass-select-option" data-value="days-desc" role="option">
                     <span>Most Consistent (Days)</span>
-                    <span class="select-check">✓</span>
+                    <span class="select-check"></span>
                   </div>
                   <div class="glass-select-option" data-value="binge-desc" role="option">
                     <span>Single-Day Obsessions (Binge %)</span>
-                    <span class="select-check">✓</span>
+                    <span class="select-check"></span>
                   </div>
                   <div class="glass-select-option" data-value="recent-desc" role="option">
                     <span>Recently Played</span>
-                    <span class="select-check">✓</span>
+                    <span class="select-check"></span>
                   </div>
                   <div class="glass-select-option" data-value="title-asc" role="option">
                     <span>Alphabetical (A–Z)</span>
-                    <span class="select-check">✓</span>
+                    <span class="select-check"></span>
                   </div>
                 </div>
               </div>
@@ -1045,7 +1116,7 @@
           <!-- Subtab 3: Daily Rituals (Multi-Day Consistency) -->
           <div class="glass-container hidden" id="view-library-consistent">
             <div style="padding: 14px 18px 16px 18px; border-bottom: 1px solid rgba(255,255,255,0.06); margin-bottom: 10px;">
-              <h3 style="font-size: 16px; font-weight: 700; color: #fff; margin-bottom: 4px;">🌿 Daily Rituals (Multi-Day Consistency)</h3>
+              <h3 style="font-size: 16px; font-weight: 700; color: #fff; margin-bottom: 4px;"> Daily Rituals (Multi-Day Consistency)</h3>
               <span style="font-size: 12.5px; color: var(--text-secondary);">Songs listened to consistently across the highest number of active days</span>
             </div>
             <div class="apple-tracklist-container" id="library-consistent-rows"></div>
@@ -1054,7 +1125,7 @@
           <!-- Subtab 4: Single-Day Obsessions (Concentrated Binges) -->
           <div class="glass-container hidden" id="view-library-obsessions">
             <div style="padding: 14px 18px 16px 18px; border-bottom: 1px solid rgba(255,255,255,0.06); margin-bottom: 10px;">
-              <h3 style="font-size: 16px; font-weight: 700; color: #fff; margin-bottom: 4px;">⚡ Single-Day Obsessions (Concentrated Binges)</h3>
+              <h3 style="font-size: 16px; font-weight: 700; color: #fff; margin-bottom: 4px;"> Single-Day Obsessions (Concentrated Binges)</h3>
               <span style="font-size: 12.5px; color: var(--text-secondary);">Songs where an overwhelming majority of listening took place on a single intense day</span>
             </div>
             <div class="apple-tracklist-container" id="library-obsessions-rows"></div>
@@ -1063,7 +1134,7 @@
           <!-- Subtab 5: Skipped & Partial Listens -->
           <div class="glass-container hidden" id="view-library-skipped">
             <div style="padding: 14px 18px 16px 18px; border-bottom: 1px solid rgba(255,255,255,0.06); margin-bottom: 10px;">
-              <h3 style="font-size: 16px; font-weight: 700; color: #fff; margin-bottom: 4px;">⚠️ Skipped & Partial Listens</h3>
+              <h3 style="font-size: 16px; font-weight: 700; color: #fff; margin-bottom: 4px;"> Skipped & Partial Listens</h3>
               <span style="font-size: 12.5px; color: var(--text-secondary);">Tracks skipped or abandoned before completion</span>
             </div>
             <div class="apple-tracklist-container" id="library-skipped-rows"></div>
@@ -1089,26 +1160,15 @@
               <div id="sonic-worlds-breakdown-list" style="margin-top:16px; display:flex; flex-direction:column; gap:8px;"></div>
             </div>
 
-            <!-- Right: Audiophile Signal Chain & EQ -->
+            <!-- Right: Discovery vs. Loyalty Monthly Breakdown -->
             <div class="glass-container">
               <div class="section-card-header">
                 <div>
-                  <h3 class="section-card-title">Audiophile Signal Chain</h3>
-                  <span class="section-card-sub">Hardware & Equalizer processing</span>
+                  <h3 class="section-card-title">Discovery vs. Loyalty</h3>
+                  <span class="section-card-sub">New first-time discoveries vs. repeat favorites</span>
                 </div>
               </div>
-
-              <!-- Badges -->
-              <div class="audio-badges-row">
-                <span class="audio-chip-pill active">LOSSLESS Wi-Fi</span>
-                <span class="audio-chip-pill active">32-Bit Float PCM</span>
-                <span class="audio-chip-pill active">Dolby Atmos</span>
-                <span class="audio-chip-pill active">Spatial Audio</span>
-                <span class="audio-chip-pill">-200ms Lyrics Offset</span>
-                <span class="audio-chip-pill">1.5 GB Cache</span>
-              </div>
-
-              <div style="position: relative; width: 100%; height: 180px;">
+              <div style="position: relative; width: 100%; height: 220px;">
                 <canvas id="chart-audiophile-eq"></canvas>
               </div>
             </div>
@@ -1130,19 +1190,19 @@
 
       </div>
     </main>
-  </div>
+ </div>
 
-  <!-- Artist Slide-Over Drawer (Desktop: Right drawer, Mobile: Bottom sheet) -->
-  <aside class="slide-over-drawer hidden" id="artist-slide-drawer">
+ <!-- Artist Slide-Over Drawer (Desktop: Right drawer, Mobile: Bottom sheet) -->
+ <aside class="slide-over-drawer hidden" id="artist-slide-drawer">
     <div class="drawer-top-row">
       <span style="font-size:11px; font-weight:700; color:var(--accent-crimson); text-transform:uppercase; letter-spacing:0.1em;">
         ARTIST DOSSIER
       </span>
-      <button class="drawer-close-btn" id="drawer-artist-close">✕</button>
+      <button class="drawer-close-btn" id="drawer-artist-close"></button>
     </div>
 
     <div style="display:flex; align-items:center; gap:16px; margin-bottom:20px;">
-      <img id="drawer-artist-portrait" style="width:72px; height:72px; border-radius:50%; object-fit:cover; border:2px solid rgba(255,255,255,0.1);" src="" alt="" />
+      <img id="drawer-artist-portrait" style="width:72px; height:72px; border-radius:50%; object-fit:cover; border:2px solid rgba(255,255,255,0.1);" src="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 1 1%27%3E%3C/svg%3E" alt="" />
       <div>
         <h2 id="drawer-artist-name" style="font-size:20px; font-weight:700; color:#fff;">Artist Name</h2>
         <div id="drawer-artist-stats" style="font-size:12.5px; color:var(--text-secondary); margin-top:3px;">0 hrs • 0 plays</div>
@@ -1153,10 +1213,10 @@
       Songs in Library
     </h4>
     <div id="drawer-artist-tracklist" style="display:flex; flex-direction:column; gap:8px;"></div>
-  </aside>
+ </aside>
 
-  <!-- Celebratory Sync Diff Modal -->
-  <div class="modal-overlay hidden" id="sync-diff-modal">
+ <!-- Celebratory Sync Diff Modal -->
+ <div class="modal-overlay hidden" id="sync-diff-modal">
     <div class="modal-glass-card">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
         <div>
@@ -1165,7 +1225,7 @@
           </span>
           <h2 style="font-size:20px; font-weight:700; color:#fff; margin-top:2px;">Library Updated</h2>
         </div>
-        <button class="drawer-close-btn modal-close-trigger">✕</button>
+        <button class="drawer-close-btn modal-close-trigger"></button>
       </div>
 
       <p style="font-size:13px; color:var(--text-secondary); margin-bottom:18px;">
@@ -1195,10 +1255,10 @@
         <span>Done</span>
       </button>
     </div>
-  </div>
+ </div>
 
-  <!-- Database & Export Modal -->
-  <div class="modal-overlay hidden" id="database-manager-modal">
+ <!-- Database & Export Modal -->
+ <div class="modal-overlay hidden" id="database-manager-modal">
     <div class="modal-glass-card" style="max-width:580px;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
         <div>
@@ -1207,7 +1267,7 @@
           </span>
           <h2 style="font-size:20px; font-weight:700; color:#fff; margin-top:2px;">Manage Database</h2>
         </div>
-        <button class="drawer-close-btn modal-close-trigger">✕</button>
+        <button class="drawer-close-btn modal-close-trigger"></button>
       </div>
 
       <p style="font-size:12.5px; color:var(--text-secondary); margin-bottom:14px;">
@@ -1238,21 +1298,21 @@
         </button>
       </div>
     </div>
-  </div>
+ </div>
 
-  <!-- Song Deep-Dive Modal / Bottom Sheet -->
-  <div class="modal-overlay hidden" id="song-deepdive-modal">
+ <!-- Song Deep-Dive Modal / Bottom Sheet -->
+ <div class="modal-overlay hidden" id="song-deepdive-modal">
     <div class="modal-glass-card song-deepdive-card">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
         <span style="font-size:11px; font-weight:700; color:var(--accent-crimson); text-transform:uppercase; letter-spacing:0.1em;">
           SONG DOSSIER
         </span>
-        <button class="drawer-close-btn modal-close-trigger">✕</button>
+        <button class="drawer-close-btn modal-close-trigger"></button>
       </div>
 
       <div class="song-deepdive-header">
         <div class="song-deepdive-art-wrap">
-          <img id="deepdive-song-art" src="" alt="Album Art" />
+          <img id="deepdive-song-art" src="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 1 1%27%3E%3C/svg%3E" alt="Album Art" />
           <button class="deepdive-play-btn" id="deepdive-play-trigger">▶</button>
         </div>
         <div class="song-deepdive-meta">
@@ -1286,20 +1346,20 @@
         </button>
       </div>
     </div>
-  </div>
+ </div>
 
-  <!-- Album Deep-Dive Modal -->
-  <div class="modal-overlay hidden" id="album-deepdive-modal">
+ <!-- Album Deep-Dive Modal -->
+ <div class="modal-overlay hidden" id="album-deepdive-modal">
     <div class="modal-glass-card" style="max-width: 580px;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
         <span style="font-size:11px; font-weight:700; color:var(--accent-crimson); text-transform:uppercase; letter-spacing:0.1em;">
           ALBUM TRACKLIST
         </span>
-        <button class="drawer-close-btn modal-close-trigger">✕</button>
+        <button class="drawer-close-btn modal-close-trigger"></button>
       </div>
 
       <div style="display:flex; gap:16px; align-items:center; margin-bottom:18px;">
-        <img id="album-deepdive-art" style="width:80px; height:80px; border-radius:14px; object-fit:cover; box-shadow:0 6px 18px rgba(0,0,0,0.5);" src="" alt="" />
+        <img id="album-deepdive-art" style="width:80px; height:80px; border-radius:14px; object-fit:cover; box-shadow:0 6px 18px rgba(0,0,0,0.5);" src="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 1 1%27%3E%3C/svg%3E" alt="" />
         <div style="flex:1; min-width:0;">
           <h2 id="album-deepdive-title" style="font-size:20px; font-weight:700; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Album Name</h2>
           <div id="album-deepdive-artist" style="font-size:13px; color:var(--text-secondary); margin-top:2px;">Artist</div>
@@ -1309,28 +1369,28 @@
 
       <div style="max-height: 280px; overflow-y: auto; display:flex; flex-direction:column; gap:6px;" id="album-deepdive-tracklist"></div>
     </div>
-  </div>
+ </div>
 
-  <!-- Floating Audio Preview Player Bar -->
-  <div class="floating-player-bar hidden" id="floating-player-bar">
+ <!-- Floating Audio Preview Player Bar -->
+ <div class="floating-player-bar hidden" id="floating-player-bar">
     <div class="player-capsule">
       <div class="player-inner-flex">
-        <img class="player-art-sq" id="player-art" src="" alt="Album Art" />
+        <img class="player-art-sq" id="player-art" src="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 1 1%27%3E%3C/svg%3E" alt="Album Art" />
         <div class="player-text-wrap">
           <div class="player-song-title" id="player-title">Track Title</div>
           <div class="player-artist-name" id="player-artist">Artist</div>
         </div>
         <button class="player-btn-circle" id="player-play-btn" title="Play / Pause">▶</button>
-        <button class="player-btn-close" id="player-close-btn" title="Close">✕</button>
+        <button class="player-btn-close" id="player-close-btn" title="Close"></button>
       </div>
       <div class="player-progress-line">
         <div class="player-progress-filled" id="player-progress"></div>
       </div>
     </div>
-  </div>
+ </div>
 
-  <!-- Main ES Module Script Entrypoint -->
-  <script type="module" src="js/app.js?v=20261211a"></script>
+ <!-- Main ES Module Script Entrypoint -->
+ <script type="module" src="js/app.js?v=20261211b"></script>
 
 </body>
 </html>
