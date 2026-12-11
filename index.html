@@ -210,6 +210,7 @@
               <button class="stepper-nav-btn" id="btn-global-month-prev" title="Previous Month">❮</button>
               <div class="months-pill-strip" id="global-months-pill-strip"></div>
               <button class="stepper-nav-btn" id="btn-global-month-next" title="Next Month">❯</button>
+              <select class="nav-jump-select" id="global-month-jump-select" title="Jump to any Month & Year"></select>
             </div>
 
             <!-- Weekly Subnav (5-Week Rolling Window) -->
@@ -218,14 +219,20 @@
               <div class="weekly-5pack-strip" id="global-weekly-pills-strip"></div>
               <button class="stepper-nav-btn" id="btn-global-week-next" title="Next Week">❯</button>
               <div class="daily-page-indicator" id="global-week-page-indicator">1 of 4</div>
+              <select class="nav-jump-select" id="global-week-jump-select" title="Jump directly to any week"></select>
             </div>
 
-            <!-- Daily Subnav (5-Date Rolling Window) -->
+            <!-- Daily Subnav (5-Date Rolling Window + Instant Calendar & Month Jump) -->
             <div class="subnav-time-bar hidden" id="subnav-daily-bar">
               <button class="stepper-nav-btn" id="btn-global-day-prev" title="Previous Day">❮</button>
               <div class="daily-5pack-strip" id="global-daily-pills-strip"></div>
               <button class="stepper-nav-btn" id="btn-global-day-next" title="Next Day">❯</button>
               <div class="daily-page-indicator" id="global-day-page-indicator">18 of 18</div>
+              <div class="daily-jump-controls">
+                <input type="date" class="nav-date-picker" id="global-day-date-picker" title="Jump to any specific date" />
+                <select class="nav-jump-select" id="global-day-month-jump" title="Jump to Month/Year"></select>
+                <button class="nav-quick-latest-btn" id="btn-global-day-latest" title="Jump to latest tracked day">Latest</button>
+              </div>
             </div>
           </div>
         </div>
@@ -1323,7 +1330,7 @@
   </div>
 
   <!-- Main ES Module Script Entrypoint -->
-  <script type="module" src="js/app.js?v=20261105d"></script>
+  <script type="module" src="js/app.js?v=20261211a"></script>
 
 </body>
 </html>

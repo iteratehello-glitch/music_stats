@@ -385,7 +385,26 @@ export class PulseAnalytics {
       }
     }
 
+    // Scope monthLedger and dayLedger strictly to the active filter
+    const scopedDayLedger = {};
+    for (const [dStr, l] of Object.entries(dayLedger)) {
+      if (isDateInScope(dStr)) {
+        scopedDayLedger[dStr] = l;
+      }
+    }
+
+    const scopedMonthLedger = {};
+    const isSubMonthFilter = (typeof filter === "string") && (/^\d{4}-\d{2}-\d{2}$/.test(filter) || filter.startsWith("week:") || filter === "thisWeek" || filter === "last7days" || filter === "custom");
+    if (!isSubMonthFilter && masterState.monthLedger) {
+      for (const [mKey, mVal] of Object.entries(masterState.monthLedger)) {
+        if (!allowedMonths || allowedMonths.includes(mKey)) {
+          scopedMonthLedger[mKey] = mVal;
+        }
+      }
+    }
+
     const result = {
+      filter,
       tracks: rawTracks,
       monthly: rawMonthly,
       dates: datesMap,
@@ -396,8 +415,8 @@ export class PulseAnalytics {
       audiophile: masterState.audiophile,
       searchHistory: masterState.searchHistory,
       hourlyLedger: masterState.hourlyLedger,
-      monthLedger: masterState.monthLedger || {},
-      dayLedger: masterState.dayLedger || {},
+      monthLedger: scopedMonthLedger,
+      dayLedger: scopedDayLedger,
       artMap: masterState.artMap || {},
       portraitMap: masterState.portraitMap || {}
     };
@@ -510,7 +529,7 @@ export class PulseAnalytics {
    */
   static computeHourlyCircadian(filteredState) {
     const { tracks, hourlyLedger, searchHistory } = filteredState;
-    const ledgerSource = filteredState.monthLedger || (typeof window !== "undefined" && window.app?.masterState?.monthLedger);
+    const ledgerSource = filteredState.monthLedger || {};
 
     const hourlyPlays = new Array(24).fill(0);
     const hourlyMs = new Array(24).fill(0);
@@ -524,7 +543,7 @@ export class PulseAnalytics {
 
     const matrix7x24 = Array.from({ length: 7 }, () => new Array(24).fill(0));
 
-    // 1. Ingest authoritative 24-hr distribution from monthLedger (BitChord m.hours)
+    // 1. Ingest authoritative 24-hr distribution from scoped monthLedger (BitChord m.hours)
     let hasAuthoritativeHours = false;
     if (ledgerSource && typeof ledgerSource === "object") {
       Object.values(ledgerSource).forEach(m => {
@@ -537,12 +556,25 @@ export class PulseAnalytics {
       });
     }
 
+    // Fallback: if no monthLedger in scope (e.g. Weekly/Daily), derive hourly distribution from filtered tracks
+    if (!hasAuthoritativeHours && tracks && tracks.length > 0) {
+      tracks.forEach(t => {
+        if (t.last && t.last > 0) {
+          const h = new Date(t.last).getHours();
+          if (h >= 0 && h < 24) {
+            hourlyMs[h] += t.ms || 0;
+            hourlyPlays[h] += t.plays || 1;
+          }
+        }
+      });
+    }
+
     const totalHMs = hourlyMs.reduce((a, b) => a + b, 0) || 1;
-    const targetPlays = filteredState.totalPlays || 1712;
+    const targetPlays = filteredState.totalPlays || 0;
 
     for (let h = 0; h < 24; h++) {
-      if (hasAuthoritativeHours) {
-        hourlyPlays[h] = Math.max(1, Math.round((hourlyMs[h] / totalHMs) * targetPlays));
+      if (hasAuthoritativeHours && targetPlays > 0) {
+        hourlyPlays[h] = hourlyMs[h] > 0 ? Math.max(1, Math.round((hourlyMs[h] / totalHMs) * targetPlays)) : 0;
       }
       let partKey = "night";
       if (h >= 6 && h < 12) partKey = "morning";
@@ -736,8 +768,10 @@ export class PulseAnalytics {
    */
   static computeMonthlyAndYearly(masterState, filteredState) {
     const monthlyBuckets = {};
+    const scopedMonthly = (filteredState && Array.isArray(filteredState.monthly)) ? filteredState.monthly : (masterState.monthly || []);
+    const trackLookup = new Map((masterState.tracks || []).map(t => [t.id, t]));
 
-    masterState.monthly.forEach(m => {
+    scopedMonthly.forEach(m => {
       if (!monthlyBuckets[m.month]) {
         monthlyBuckets[m.month] = {
           month: m.month,
@@ -760,7 +794,7 @@ export class PulseAnalytics {
         }
       }
 
-      const track = masterState.tracks.find(t => t.id === m.trackId);
+      const track = trackLookup.get(m.trackId);
       if (track) {
         b.trackMsMap.set(track.title, (b.trackMsMap.get(track.title) || 0) + m.ms);
         b.artistMsMap.set(track.primaryArtist, (b.artistMsMap.get(track.primaryArtist) || 0) + m.ms);
@@ -769,6 +803,29 @@ export class PulseAnalytics {
         }
       }
     });
+
+    // Ensure months present only in filteredState.dates (e.g. dayLedger-only months) still appear
+    if (filteredState && filteredState.dates) {
+      for (const [dStr, dVal] of Object.entries(filteredState.dates)) {
+        const mKey = dStr.slice(0, 7);
+        if (!monthlyBuckets[mKey] && (dVal.ms || 0) > 0) {
+          monthlyBuckets[mKey] = {
+            month: mKey,
+            totalMs: 0,
+            dailyMs: 0,
+            plays: 0,
+            trackMsMap: new Map(),
+            artistMsMap: new Map(),
+            albumMsMap: new Map()
+          };
+        }
+        if (monthlyBuckets[mKey] && !scopedMonthly.some(m => m.month === mKey)) {
+          monthlyBuckets[mKey].totalMs += dVal.ms || 0;
+          monthlyBuckets[mKey].dailyMs += dVal.ms || 0;
+          monthlyBuckets[mKey].plays += dVal.plays || 0;
+        }
+      }
+    }
 
     const monthsSummary = Object.values(monthlyBuckets)
       .sort((a, b) => a.month.localeCompare(b.month))

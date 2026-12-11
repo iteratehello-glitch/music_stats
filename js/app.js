@@ -51,6 +51,16 @@ class BitChordPulseApp {
     this.constellationAnimId = null;
   }
 
+  artImgAttrs(trackId) {
+    const safeId = trackId ? String(trackId).replace(/"/g, "&quot;") : "";
+    return `data-track-art="${safeId}" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="if(!this.dataset.fb){this.dataset.fb='1';this.src=window.__mustatsFallbackArt||'';}"`;
+  }
+
+  artistImgAttrs(name) {
+    const safeName = name ? encodeURIComponent(name) : "";
+    return `data-artist-portrait="${safeName}" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="if(!this.dataset.fb){this.dataset.fb='1';this.src=window.__mustatsFallbackArt||'';}"`;
+  }
+
   async init() {
     this.attachEventListeners();
 
@@ -414,9 +424,11 @@ class BitChordPulseApp {
     if (anthemStats) anthemStats.textContent = `${(topSong.ms / 3600000).toFixed(1)} hrs • ${topSong.plays} plays`;
 
     if (anthemArt && topSong.id) {
+      anthemArt.setAttribute("data-track-art", topSong.id);
+      anthemArt.setAttribute("referrerpolicy", "no-referrer");
       anthemArt.src = artEngine.getTrackArtworkUrl(topSong, this.masterState.artMap, hd => {
         anthemArt.src = hd;
-      });
+      }, { size: "hd" });
     }
 
     if (playBtn && topSong.id) {
@@ -477,7 +489,7 @@ class BitChordPulseApp {
         const topTrackTitle = a.topTracks[0]?.title || "Top Anthem";
         return `
           <div class="glass-card podium-glass-card" data-artist-idx="${idx}">
-            <img class="podium-portrait" data-artist-portrait="${encodeURIComponent(a.name)}" src="https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=200" alt="${a.name}" />
+            <img class="podium-portrait" ${this.artistImgAttrs(a.name)} src="${artEngine.fallbackSvgUri}" alt="${a.name}" />
             <div class="podium-info">
               <span class="podium-rank-tag">#${idx + 1} ARTIST</span>
               <div class="podium-name">${a.name}</div>
@@ -508,7 +520,7 @@ class BitChordPulseApp {
         const artUrl = artEngine.getTrackArtworkUrl(track, this.masterState.artMap);
         return `
           <div class="on-repeat-item" data-track-id="${track.id}">
-            <img class="on-repeat-art" data-track-art="${track.id}" src="${artUrl}" alt="" />
+            <img class="on-repeat-art" ${this.artImgAttrs(track.id)} src="${artUrl}" alt="" />
             <div class="on-repeat-info">
               <div class="on-repeat-title">${track.title}</div>
               <div class="on-repeat-artist">${track.artist}</div>
@@ -678,7 +690,7 @@ class BitChordPulseApp {
         const art = artEngine.getTrackArtworkUrl(t, this.masterState.artMap);
         return `
           <div class="loyalty-item" data-track-id="${t.id}">
-            <img class="loyalty-art" src="${art}" alt="" />
+            <img class="loyalty-art" ${this.artImgAttrs(t.id)} src="${art}" alt="" />
             <div class="loyalty-info">
               <div class="loyalty-title">${t.title}</div>
               <div class="loyalty-artist">${t.artist}</div>
@@ -700,7 +712,7 @@ class BitChordPulseApp {
         const art = artEngine.getTrackArtworkUrl(t, this.masterState.artMap);
         return `
           <div class="loyalty-item" data-track-id="${t.id}">
-            <img class="loyalty-art" src="${art}" alt="" />
+            <img class="loyalty-art" ${this.artImgAttrs(t.id)} src="${art}" alt="" />
             <div class="loyalty-info">
               <div class="loyalty-title">${t.title}</div>
               <div class="loyalty-artist">${t.artist}</div>
@@ -815,6 +827,20 @@ class BitChordPulseApp {
       btn.style.cursor = canNext ? "pointer" : "not-allowed";
       btn.onclick = () => this.rollMonthly(1);
     });
+
+    const monthJumpSelect = document.getElementById("global-month-jump-select");
+    if (monthJumpSelect && this.availableMonths && this.availableMonths.length > 0) {
+      const years = [...new Set(this.availableMonths.map(m => m.slice(0, 4)))].sort().reverse();
+      monthJumpSelect.innerHTML = years.map(yr => {
+        const yrMonths = this.availableMonths.filter(m => m.startsWith(yr)).reverse();
+        return `<optgroup label="${yr}">${yrMonths.map(m =>
+          `<option value="${m}" ${m === this.selectedMonth ? "selected" : ""}>${this.formatMonthName(m)}</option>`
+        ).join("")}</optgroup>`;
+      }).join("");
+      monthJumpSelect.onchange = () => {
+        if (monthJumpSelect.value) this.selectMonth(monthJumpSelect.value);
+      };
+    }
   }
 
   /**
@@ -857,6 +883,8 @@ class BitChordPulseApp {
     if (artistName) artistName.textContent = topArtist.name;
     if (artistMeta) artistMeta.textContent = `${topArtist.hours} hrs • ${topArtist.plays} plays`;
     if (artistImg && topArtist.name) {
+      artistImg.setAttribute("data-artist-portrait", encodeURIComponent(topArtist.name));
+      artistImg.setAttribute("referrerpolicy", "no-referrer");
       artEngine.getArtistPortrait(topArtist.name, this.masterState.searchHistory, this.masterState.portraitMap, topArtist.topTracks)
         .then(portrait => { if (portrait) artistImg.src = portrait; });
     }
@@ -869,7 +897,9 @@ class BitChordPulseApp {
     if (songTitle) songTitle.textContent = topSong.title;
     if (songMeta) songMeta.textContent = `${topSong.artist} • ${topSong.plays} plays`;
     if (songImg && topSong.id) {
-      songImg.src = artEngine.getTrackArtworkUrl(topSong, this.masterState.artMap);
+      songImg.setAttribute("data-track-art", topSong.id);
+      songImg.setAttribute("referrerpolicy", "no-referrer");
+      songImg.src = artEngine.getTrackArtworkUrl(topSong, this.masterState.artMap, null, { size: "hd" });
     }
     if (songPlay && topSong.id) {
       songPlay.onclick = e => {
@@ -908,7 +938,7 @@ class BitChordPulseApp {
           <div class="apple-track-row" data-track-id="${track.id}">
             <span class="track-col-rank">${idx + 1}</span>
             <div class="track-art-box">
-              <img src="${art}" alt="" />
+              <img ${this.artImgAttrs(track.id)} src="${art}" alt="" />
               <div class="track-hover-play">▶</div>
             </div>
             <div class="track-col-title-artist">
@@ -1164,6 +1194,28 @@ class BitChordPulseApp {
       indicator.textContent = `${currentNum} of ${totalWeeks}`;
     }
 
+    const weekJumpSelect = document.getElementById("global-week-jump-select");
+    if (weekJumpSelect && this.availableWeeks.length > 0) {
+      const byMonth = new Map();
+      [...this.availableWeeks].reverse().forEach(w => {
+        const mKey = w.start.slice(0, 7);
+        if (!byMonth.has(mKey)) byMonth.set(mKey, []);
+        byMonth.get(mKey).push(w);
+      });
+      let optHtml = "";
+      byMonth.forEach((weeks, mKey) => {
+        optHtml += `<optgroup label="${this.formatMonthName(mKey)}">`;
+        weeks.forEach(w => {
+          optHtml += `<option value="${w.key}" ${w.key === this.selectedWeekKey ? "selected" : ""}>${w.label}</option>`;
+        });
+        optHtml += `</optgroup>`;
+      });
+      weekJumpSelect.innerHTML = optHtml;
+      weekJumpSelect.onchange = () => {
+        if (weekJumpSelect.value) this.selectWeek(weekJumpSelect.value);
+      };
+    }
+
     const prevBtns = [
       document.getElementById("btn-global-week-prev")
     ].filter(Boolean);
@@ -1258,6 +1310,8 @@ class BitChordPulseApp {
     if (artistName) artistName.textContent = weekData.topArtist ? weekData.topArtist.name : "—";
     if (artistMeta) artistMeta.textContent = weekData.topArtist ? `${weekData.topArtist.hours} hrs • ${weekData.topArtist.plays} plays` : "0 hrs";
     if (artistImg && weekData.topArtist) {
+      artistImg.setAttribute("data-artist-portrait", encodeURIComponent(weekData.topArtist.name));
+      artistImg.setAttribute("referrerpolicy", "no-referrer");
       artEngine.getArtistPortrait(weekData.topArtist.name, this.masterState.searchHistory, this.masterState.portraitMap, weekData.topArtist.tracks)
         .then(portrait => { if (portrait) artistImg.src = portrait; });
     }
@@ -1270,7 +1324,9 @@ class BitChordPulseApp {
     if (songTitle) songTitle.textContent = weekData.topSong ? weekData.topSong.title : "—";
     if (songMeta) songMeta.textContent = weekData.topSong ? `${weekData.topSong.artist} • ${weekData.topSong.weekPlays} plays` : "0 plays";
     if (songImg && weekData.topSong) {
-      songImg.src = artEngine.getTrackArtworkUrl(weekData.topSong, this.masterState.artMap);
+      songImg.setAttribute("data-track-art", weekData.topSong.id || "");
+      songImg.setAttribute("referrerpolicy", "no-referrer");
+      songImg.src = artEngine.getTrackArtworkUrl(weekData.topSong, this.masterState.artMap, null, { size: "hd" });
     }
     if (songPlay && weekData.topSong) {
       songPlay.onclick = e => {
@@ -1306,7 +1362,7 @@ class BitChordPulseApp {
           <div class="apple-track-row" data-track-id="${track.id}">
             <span class="track-col-rank">${idx + 1}</span>
             <div class="track-art-box">
-              <img src="${art}" alt="" />
+              <img ${this.artImgAttrs(track.id)} src="${art}" alt="" />
               <div class="track-hover-play">▶</div>
             </div>
             <div class="track-col-title-artist">
@@ -1579,6 +1635,46 @@ class BitChordPulseApp {
       const currentNum = selIdx >= 0 ? selIdx + 1 : 1;
       pi.textContent = `${currentNum} of ${totalDays}`;
     });
+
+    // Multi-year Fast Date Jump Controls
+    const datePicker = document.getElementById("global-day-date-picker");
+    if (datePicker) {
+      datePicker.min = this.availableDays[0];
+      datePicker.max = this.availableDays[totalDays - 1];
+      if (this.selectedDayDate) datePicker.value = this.selectedDayDate;
+      datePicker.onchange = () => {
+        if (datePicker.value) this.selectDate(datePicker.value);
+      };
+    }
+
+    const dayMonthJump = document.getElementById("global-day-month-jump");
+    if (dayMonthJump && this.availableMonths && this.availableMonths.length > 0) {
+      const currentMonthPrefix = (this.selectedDayDate || "").slice(0, 7);
+      const years = [...new Set(this.availableMonths.map(m => m.slice(0, 4)))].sort().reverse();
+      dayMonthJump.innerHTML = `<option value="">Jump to Month…</option>` + years.map(yr => {
+        const yrMonths = this.availableMonths.filter(m => m.startsWith(yr)).reverse();
+        return `<optgroup label="${yr}">${yrMonths.map(m =>
+          `<option value="${m}" ${m === currentMonthPrefix ? "selected" : ""}>${this.formatMonthName(m)}</option>`
+        ).join("")}</optgroup>`;
+      }).join("");
+      dayMonthJump.onchange = () => {
+        const m = dayMonthJump.value;
+        if (!m) return;
+        const matchingDays = this.availableDays.filter(d => d.startsWith(m));
+        if (matchingDays.length > 0) {
+          this.selectDate(matchingDays[matchingDays.length - 1]);
+        }
+      };
+    }
+
+    const latestBtn = document.getElementById("btn-global-day-latest");
+    if (latestBtn) {
+      const latestDate = this.availableDays[totalDays - 1];
+      const isLatest = this.selectedDayDate === latestDate;
+      latestBtn.disabled = isLatest;
+      latestBtn.style.opacity = isLatest ? "0.45" : "1";
+      latestBtn.onclick = () => this.selectDate(latestDate);
+    }
   }
 
   /**
@@ -1715,7 +1811,7 @@ class BitChordPulseApp {
             <div class="apple-track-row" data-track-id="${t.id}">
               <span class="track-col-rank">${idx + 1}</span>
               <div class="track-art-box">
-                <img src="${art}" alt="" />
+                <img ${this.artImgAttrs(t.id)} src="${art}" alt="" />
                 <div class="track-hover-play">▶</div>
               </div>
               <div class="track-col-title-artist">
@@ -1847,12 +1943,13 @@ class BitChordPulseApp {
       });
     }
 
-    const monthFilter = this.selectedMonth === "all" ? "all" : this.selectedMonth;
+    const currentYear = this.heatmapYear || (this.availableYears?.[this.availableYears.length - 1]) || 2026;
+    const monthFilter = (!this.selectedMonth || this.selectedMonth === "all")
+      ? (this.heatmapViewMode === "github" ? String(currentYear) : (this.availableMonths?.[this.availableMonths.length - 1] || "all"))
+      : this.selectedMonth;
     const filteredMonth = PulseAnalytics.filterState(this.masterState, monthFilter, false);
 
     this.renderMonthSummaryStrip(filteredMonth);
-
-    const currentYear = this.heatmapYear || (this.availableYears?.[this.availableYears.length - 1]) || 2026;
     if (this.heatmapViewMode === "github") {
       document.getElementById("github-heatmap-view")?.classList.remove("hidden");
       document.getElementById("month-calendar-cover-view")?.classList.add("hidden");
@@ -1971,20 +2068,23 @@ class BitChordPulseApp {
     const totalDays = isLeapYear ? 366 : 365;
     let maxActiveMs = 0;
 
+    const yearPrefix = `${year}-`;
     const datesMap = {};
     const dayLedger = this.masterState.dayLedger || {};
 
-    // 1. Seed from authoritative day ledger
+    // 1. Seed from authoritative day ledger (strictly scoped to selected year)
     for (const [d, l] of Object.entries(dayLedger)) {
+      if (!d.startsWith(yearPrefix)) continue;
       datesMap[d] = { ms: Number(l.ms) || 0, plays: Number(l.plays) || 0, topTrack: null, topMs: 0 };
       if (datesMap[d].ms > maxActiveMs) maxActiveMs = datesMap[d].ms;
     }
 
-    // 2. Attach top track and fallback dates from tracks
+    // 2. Attach top track and fallback dates from tracks (strictly scoped to selected year)
     if (this.masterState.tracks) {
       this.masterState.tracks.forEach(t => {
         if (t.days) {
           for (const [d, val] of Object.entries(t.days)) {
+            if (!d.startsWith(yearPrefix)) continue;
             if (!datesMap[d]) {
               datesMap[d] = { ms: val.ms || 0, plays: val.plays || 0, topTrack: t, topMs: 0 };
             }
@@ -2024,7 +2124,7 @@ class BitChordPulseApp {
         monthColumns.set(m, weekIndex);
       }
 
-      const dateStr = curDate.toISOString().split("T")[0];
+      const dateStr = `${year}-${String(m + 1).padStart(2, "0")}-${String(dNum).padStart(2, "0")}`;
       const dayData = datesMap[dateStr];
       const ms = dayData ? dayData.ms : 0;
       const plays = dayData ? dayData.plays : 0;
@@ -2180,7 +2280,7 @@ class BitChordPulseApp {
 
         gridHtml += `
           <div class="month-cover-cell ${isSelected}" data-date="${dateStr}" title="${dateStr}: ${mins}m (${dayData.plays || 0} plays)${topTitle}">
-            ${artUrl ? `<img class="month-cell-bg-art" src="${artUrl}" alt="" />` : `<div class="month-cell-bg-art" style="background:rgba(250,36,60,0.18);"></div>`}
+            ${artUrl ? `<img class="month-cell-bg-art" ${this.artImgAttrs(topTrack?.id)} src="${artUrl}" alt="" />` : `<div class="month-cell-bg-art" style="background:rgba(250,36,60,0.18);"></div>`}
             <span class="month-cell-day-num">${day}</span>
             <span class="month-cell-min-badge">${mins}m</span>
           </div>
@@ -2205,7 +2305,7 @@ class BitChordPulseApp {
 
         galleryHtml += `
           <div class="anthem-day-card ${isSelected}" data-date="${item.dateStr}">
-            <img class="anthem-day-art" src="${item.artUrl || fallbackArt}" alt="" />
+            <img class="anthem-day-art" ${this.artImgAttrs(item.topTrack?.id)} src="${item.artUrl || artEngine.fallbackSvgUri}" alt="" />
             <div class="anthem-day-info">
               <span class="anthem-day-date-tag">${dateFormatted}</span>
               <div class="anthem-day-title">${item.topTrack ? item.topTrack.title : "Playback Session"}</div>
@@ -2635,7 +2735,7 @@ class BitChordPulseApp {
         const topTrackTitle = a.topTracks[0]?.title || "Top Anthem";
         return `
           <div class="glass-card podium-glass-card" data-artist-index="${idx}">
-            <img class="podium-portrait" data-artist-portrait="${encodeURIComponent(a.name)}" src="https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=200" alt="${a.name}" />
+            <img class="podium-portrait" ${this.artistImgAttrs(a.name)} src="${artEngine.fallbackSvgUri}" alt="${a.name}" />
             <div class="podium-info">
               <span class="podium-rank-tag">#${idx + 1} ARTIST</span>
               <div class="podium-name">${a.name}</div>
@@ -2665,7 +2765,7 @@ class BitChordPulseApp {
       galleryEl.innerHTML = data.leaderboard.slice(0, 48).map((a, idx) => `
         <div class="artist-gallery-card" data-artist-idx="${idx}">
           <div class="artist-gallery-art-wrap">
-            <img class="artist-squircle-portrait" data-artist-portrait="${encodeURIComponent(a.name)}" src="https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=200" alt="${a.name}" />
+            <img class="artist-squircle-portrait" ${this.artistImgAttrs(a.name)} src="${artEngine.fallbackSvgUri}" alt="${a.name}" />
             <span class="artist-gallery-rank-badge">#${idx + 1}</span>
           </div>
           <div class="artist-gallery-name">${a.name}</div>
@@ -2996,8 +3096,14 @@ class BitChordPulseApp {
       const y = Math.max(radius + 30, Math.min(height - radius - 35, anchor.y + Math.sin(angle) * distFromAnchor));
 
       const img = new Image();
-      artEngine.getArtistPortrait(a.name, this.masterState.searchHistory, this.masterState.portraitMap, a.topTracks)
-        .then(url => { if (url) img.src = url; });
+      img.referrerPolicy = "no-referrer";
+      artEngine.getArtistPortrait(
+        a.name,
+        this.masterState.searchHistory,
+        this.masterState.portraitMap,
+        a.topTracks,
+        newUrl => { if (newUrl) img.src = newUrl; }
+      ).then(url => { if (url) img.src = url; });
 
       return {
         ...a,
@@ -3801,9 +3907,10 @@ class BitChordPulseApp {
       return;
     }
 
-    const maxMs = tracks[0]?.ms || 1;
+    const limit = this.librarySongLimit || 100;
+    const visibleTracks = tracks.slice(0, limit);
 
-    container.innerHTML = tracks.slice(0, 100).map((t, idx) => {
+    container.innerHTML = visibleTracks.map((t, idx) => {
       const art = artEngine.getTrackArtworkUrl(t, this.masterState.artMap);
       const hoursText = (t.ms / 3600000).toFixed(1) + "h";
       const daysCount = t.days ? Object.keys(t.days).length : 0;
@@ -3846,7 +3953,7 @@ class BitChordPulseApp {
         <div class="apple-track-row" data-track-id="${t.id}">
           <span class="track-col-rank">${idx + 1}</span>
           <div class="track-art-box">
-            <img src="${art}" alt="" />
+            <img ${this.artImgAttrs(t.id)} src="${art}" alt="" />
             <div class="track-hover-play">▶</div>
           </div>
           <div class="track-col-title-artist">
@@ -3860,13 +3967,33 @@ class BitChordPulseApp {
           </div>
         </div>
       `;
-    }).join("");
+    }).join("") + (tracks.length > limit
+      ? `<button class="btn-load-more-tracks" id="btn-load-more-songs">Show More (${Math.min(100, tracks.length - limit)} of ${tracks.length - limit} remaining)</button>`
+      : "");
 
     container.querySelectorAll(".apple-track-row").forEach(row => {
       const id = row.getAttribute("data-track-id");
       const track = tracks.find(x => x.id === id);
-      row.onclick = () => { if (track) this.openSongDeepDive(track); };
+      if (!track) return;
+      const artBox = row.querySelector(".track-art-box");
+      if (artBox) {
+        artBox.onclick = e => {
+          e.stopPropagation();
+          const art = artEngine.getTrackArtworkUrl(track, this.masterState.artMap);
+          const previewUrl = this.masterState.artMap[track.id]?.previewUrl || null;
+          pulsePlayer.playTrack(track, art, previewUrl);
+        };
+      }
+      row.onclick = () => this.openSongDeepDive(track);
     });
+
+    const loadMoreBtn = document.getElementById("btn-load-more-songs");
+    if (loadMoreBtn) {
+      loadMoreBtn.onclick = () => {
+        this.librarySongLimit = limit + 100;
+        this.renderLibrarySongsList(tracks);
+      };
+    }
   }
 
   renderLibraryAlbumsGrid(tracks) {
@@ -3900,7 +4027,7 @@ class BitChordPulseApp {
       const hours = (alb.totalMs / 3600000).toFixed(1);
       return `
         <div class="album-apple-card" data-album-name="${encodeURIComponent(alb.album)}">
-          <img class="album-art-square" src="${art}" alt="" />
+          <img class="album-art-square" ${this.artImgAttrs(alb.id)} src="${art}" alt="" />
           <div class="album-apple-title">${alb.album}</div>
           <div class="album-apple-artist">${alb.artist}</div>
           <div class="album-apple-time">${hours}h • ${alb.tracks.length} tracks</div>
@@ -3944,7 +4071,7 @@ class BitChordPulseApp {
         <div class="apple-track-row" data-track-id="${t.id}">
           <span class="track-col-rank">#${idx + 1}</span>
           <div class="track-art-box">
-            <img src="${art}" alt="" />
+            <img ${this.artImgAttrs(t.id)} src="${art}" alt="" />
             <div class="track-hover-play">▶</div>
           </div>
           <div class="track-col-title-artist">
@@ -4007,7 +4134,7 @@ class BitChordPulseApp {
         <div class="apple-track-row" data-track-id="${t.id}">
           <span class="track-col-rank">#${idx + 1}</span>
           <div class="track-art-box">
-            <img src="${art}" alt="" />
+            <img ${this.artImgAttrs(t.id)} src="${art}" alt="" />
             <div class="track-hover-play">▶</div>
           </div>
           <div class="track-col-title-artist">
@@ -4060,7 +4187,7 @@ class BitChordPulseApp {
         <div class="apple-track-row" data-track-id="${t.id}">
           <span class="track-col-rank">${idx + 1}</span>
           <div class="track-art-box">
-            <img src="${art}" alt="" />
+            <img ${this.artImgAttrs(t.id)} src="${art}" alt="" />
             <div class="track-hover-play">▶</div>
           </div>
           <div class="track-col-title-artist">
@@ -4484,8 +4611,8 @@ class BitChordPulseApp {
       toggleMonthMetricBtn.onclick = () => {
         this.monthMetric = this.monthMetric === "hours" ? "plays" : "hours";
         toggleMonthMetricBtn.textContent = `Metric: ${this.monthMetric === "hours" ? "Hours" : "Plays"}`;
-        const filteredMonth = PulseAnalytics.filterState(this.masterState, this.selectedMonth, false);
-        const monthlyYearly = PulseAnalytics.computeMonthlyAndYearly(this.masterState, filteredMonth);
+        const filtered = PulseAnalytics.filterState(this.masterState, this.currentTimeframe || "all", false);
+        const monthlyYearly = PulseAnalytics.computeMonthlyAndYearly(this.masterState, filtered);
         this.renderMonthlyHorizonChart(monthlyYearly);
       };
     }
@@ -4548,7 +4675,21 @@ class BitChordPulseApp {
       };
     }
 
-    // 10. Drawer close
+    // 10. Drawer close & Keyboard Navigation (Left/Right arrows step time)
+    window.addEventListener("keydown", e => {
+      const tag = document.activeElement?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key === "ArrowLeft") {
+        if (this.masterTimeMode === "daily") this.stepDay(-1);
+        else if (this.masterTimeMode === "weekly") this.stepWeek(-1);
+        else if (this.masterTimeMode === "monthly") this.rollMonthly(-1);
+      } else if (e.key === "ArrowRight") {
+        if (this.masterTimeMode === "daily") this.stepDay(1);
+        else if (this.masterTimeMode === "weekly") this.stepWeek(1);
+        else if (this.masterTimeMode === "monthly") this.rollMonthly(1);
+      }
+    });
+
     const drawerCloseBtn = document.getElementById("drawer-artist-close");
     if (drawerCloseBtn) {
       drawerCloseBtn.onclick = () => {

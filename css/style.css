@@ -4102,3 +4102,117 @@ html, body, #app-shell-root, main, .main-viewport, .tab-viewport-container {
     font-size: 11.5px;
   }
 }
+
+/* ==========================================================================
+   Multi-Year Fast Date Navigation & Quality-of-Life Controls
+   ========================================================================== */
+
+.subnav-time-bar {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.daily-jump-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.nav-date-picker,
+.nav-jump-select {
+  appearance: none;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--text-primary);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  font-weight: 500;
+  font-family: inherit;
+  color-scheme: dark;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
+  max-width: 175px;
+}
+
+.nav-date-picker:hover,
+.nav-jump-select:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(250, 36, 60, 0.55);
+}
+
+.nav-date-picker:focus,
+.nav-jump-select:focus {
+  outline: none;
+  border-color: #FA243C;
+  box-shadow: 0 0 0 2px rgba(250, 36, 60, 0.25);
+}
+
+.nav-jump-select option,
+.nav-jump-select optgroup {
+  background: #18181f;
+  color: #ffffff;
+}
+
+.nav-quick-latest-btn {
+  background: rgba(250, 36, 60, 0.16);
+  border: 1px solid rgba(250, 36, 60, 0.45);
+  color: #FF6B81;
+  border-radius: 999px;
+  padding: 6px 13px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.nav-quick-latest-btn:hover:not(:disabled) {
+  background: #FA243C;
+  color: #FFFFFF;
+  box-shadow: 0 4px 14px rgba(250, 36, 60, 0.35);
+}
+
+.nav-quick-latest-btn:disabled {
+  cursor: default;
+}
+
+img[data-track-art],
+img[data-artist-portrait] {
+  background: rgba(255, 255, 255, 0.04);
+  transition: opacity 0.2s ease, transform 0.25s ease;
+}
+
+.btn-load-more-tracks {
+  display: block;
+  margin: 18px auto 6px;
+  padding: 10px 22px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.btn-load-more-tracks:hover {
+  background: rgba(250, 36, 60, 0.22);
+  border-color: rgba(250, 36, 60, 0.6);
+}
+
+@media (max-width: 767px) {
+  .daily-jump-controls {
+    width: 100%;
+    margin-left: 0;
+    justify-content: center;
+  }
+
+  .nav-date-picker,
+  .nav-jump-select {
+    font-size: 12px;
+    padding: 5px 10px;
+  }
+}
