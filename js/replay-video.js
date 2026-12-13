@@ -113,81 +113,113 @@ export class ReplayVideoEngine {
 
   prepareReplayData(masterState, filteredState, yearLabel) {
     const cleanYear = /^\d{4}$/.test(String(yearLabel)) ? String(yearLabel) : "2026";
+    const rankByPlays = PulseAnalytics.prefs.rankBy === "plays";
     const metrics = PulseAnalytics.computeReplayStoryMetrics(masterState, filteredState, cleanYear);
     const surprises = PulseAnalytics.computeReplaySurpriseInsights(masterState, filteredState, cleanYear);
     const songsRes = PulseAnalytics.computeSongsAndAlbums(filteredState);
-    const artistsRes = PulseAnalytics.computeArtistLeaderboard(filteredState, "primary");
+    const artistsRes = PulseAnalytics.computeArtistLeaderboard(filteredState, null);
     const culturalRes = PulseAnalytics.computeCulturalWorldsAndGraph(filteredState);
     const originsRes = PulseAnalytics.computeArtistOrigins(filteredState);
     const evo = PulseAnalytics.computeDiscoveryEvolution(masterState, filteredState);
+    const monthlyYearly = PulseAnalytics.computeMonthlyAndYearly(masterState, filteredState);
+
+    // Exact Dashboard Monthly Horizon series scoped strictly to cleanYear
+    let monthlySeries = (monthlyYearly?.monthsSummary || [])
+      .filter(r => r?.month && r.month.startsWith(`${cleanYear}-`) && /^\d{4}-\d{2}$/.test(r.month))
+      .map(r => {
+        const mIdx = parseInt(r.month.slice(5, 7), 10) - 1;
+        return {
+          month: r.month,
+          mIdx,
+          initial: MONTHS_SHORT[mIdx]?.[0] || "",
+          short: MONTHS_SHORT[mIdx] || r.month,
+          full: MONTHS_FULL[mIdx] || r.month,
+          hours: parseFloat(r.totalHours) || 0,
+          plays: Number(r.plays) || 0
+        };
+      });
 
     const monthlyPlays = new Array(12).fill(0);
-    (filteredState?.monthly || []).forEach(r => {
-      if (r?.month && /^\d{4}-\d{2}$/.test(r.month)) {
-        const mIdx = parseInt(r.month.slice(5, 7), 10) - 1;
-        if (mIdx >= 0 && mIdx < 12) monthlyPlays[mIdx] += r.plays || 0;
+    const monthlyHours = new Array(12).fill(0);
+    monthlySeries.forEach(item => {
+      if (item.mIdx >= 0 && item.mIdx < 12) {
+        monthlyPlays[item.mIdx] = item.plays;
+        monthlyHours[item.mIdx] = item.hours;
       }
     });
-    const peakMIdx = monthlyPlays.indexOf(Math.max(...monthlyPlays));
-
-    // Compute TRUE day-of-week distribution & Biggest Listening Day from tracks[i].days
-    const weekdayPlays = new Array(7).fill(0);
-    const dayTotals = new Map(); // date -> { plays, ms }
-    (filteredState?.tracks || []).forEach(tr => {
-      if (!tr?.days) return;
-      for (const [dateStr, val] of Object.entries(tr.days)) {
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) continue;
-        const pCount = Number(val?.plays || 0);
-        const msCount = Number(val?.ms || 0);
-        if (pCount <= 0 && msCount <= 0) continue;
-        const dt = new Date(dateStr + "T12:00:00");
-        if (!isNaN(dt.getTime())) weekdayPlays[(dt.getDay() + 6) % 7] += pCount;
-        const prev = dayTotals.get(dateStr) || { plays: 0, ms: 0 };
-        prev.plays += pCount;
-        prev.ms += msCount;
-        dayTotals.set(dateStr, prev);
-      }
-    });
-    // Fallback to metrics.hourly/daily if tracks.days missing
-    const peakWIdx = weekdayPlays.indexOf(Math.max(...weekdayPlays));
-    let biggestDay = null;
-    for (const [dateStr, tot] of dayTotals.entries()) {
-      if (!biggestDay || tot.ms > biggestDay.ms) {
-        const dt = new Date(dateStr + "T12:00:00");
-        const fmt = !isNaN(dt.getTime())
-          ? `${MONTHS_SHORT[dt.getMonth()]} ${dt.getDate()}`
-          : dateStr;
-        biggestDay = { dateStr, formatted: fmt, plays: tot.plays, ms: tot.ms, mins: Math.round(tot.ms / 60000), hours: Number((tot.ms / 3600000).toFixed(1)) };
-      }
+    if (monthlySeries.length === 0) {
+      monthlySeries = MONTHS_SHORT.map((s, mIdx) => ({
+        month: `${cleanYear}-${String(mIdx + 1).padStart(2, "0")}`,
+        mIdx,
+        initial: s[0],
+        short: s,
+        full: MONTHS_FULL[mIdx],
+        hours: 0,
+        plays: 0
+      }));
     }
-    const totalMinutes = Math.round((metrics.totalHours || 0) * 60);
 
-    const top5Songs = [...(songsRes.topSongs || [])].sort((a, b) => (b.plays || 0) - (a.plays || 0)).slice(0, 5);
-    const top12Songs = [...(songsRes.topSongs || [])].sort((a, b) => (b.plays || 0) - (a.plays || 0)).slice(0, 12);
+    let peakSeriesIdx = 0;
+    let peakVal = -1;
+    monthlySeries.forEach((item, idx) => {
+      const val = rankByPlays ? item.plays : item.hours;
+      if (val > peakVal) { peakVal = val; peakSeriesIdx = idx; }
+    });
+    const peakItem = monthlySeries[peakSeriesIdx] || monthlySeries[0];
+    const peakMIdx = peakItem ? peakItem.mIdx : 0;
+
+    // Weekly Pulse directly from authoritative WeeklyBreakdown (matches Dashboard & Scene 7)
+    const weekdayPlays = Array.isArray(metrics.weekdayPlays) ? metrics.weekdayPlays : new Array(7).fill(0);
+    const weekdayHours = Array.isArray(metrics.weekdayMs)
+      ? metrics.weekdayMs.map(ms => Number(((ms || 0) / 3600000).toFixed(1)))
+      : new Array(7).fill(0);
+    const weekdayVals = rankByPlays ? weekdayPlays : weekdayHours;
+    const peakWIdx = weekdayVals.length ? weekdayVals.indexOf(Math.max(...weekdayVals)) : 0;
+
+    // Biggest Day from authoritative marathonDay (computed from filteredState.dates / dayLedger)
+    const md = metrics.marathonDay || {};
+    const biggestDay = {
+      dateStr: md.rawDate || `${cleanYear}-01-01`,
+      formatted: md.date || peakItem.full,
+      plays: md.plays || 0,
+      mins: md.mins || Math.round(Number(md.hours || 0) * 60),
+      hours: Number(md.hours || 0)
+    };
+    const totalMinutes = metrics.totalMinutes ?? Math.round((metrics.totalHours || 0) * 60);
+
+    // Preserve active ranking preference (Hours vs Plays) from PulseAnalytics
+    const top5Songs = (songsRes.topSongs || []).slice(0, 5);
+    const top12Songs = (songsRes.topSongs || []).slice(0, 12);
     const topSong = top5Songs[0] || {
       title: metrics.topSong?.title || "Your Anthem",
       artist: metrics.topSong?.artist || "Top Artist",
       plays: metrics.topSong?.plays || 0,
       ms: (metrics.topSong?.hours || 0) * 3600000
     };
-    const top5Artists = [...(artistsRes.leaderboard || [])].sort((a, b) => (b.plays || 0) - (a.plays || 0)).slice(0, 5);
+    const top5Artists = (artistsRes.leaderboard || []).slice(0, 5);
     const topCountries = (originsRes.countries || [])
       .filter(c => c.country !== "International" && c.country !== "Unknown")
       .slice(0, 5);
     const top5Genres = (culturalRes.culturalDistribution || []).slice(0, 5);
 
-    const activeDays = Math.max(1, Math.round(metrics.activeDays || ((metrics.activeDaysPct || 50) / 100) * 365));
+    const activeDays = Math.max(1, metrics.activeDays || 1);
     const avgPlaysPerDay = Math.round((metrics.totalPlays || 0) / activeDays);
+    const avgHoursPerDay = Number(((metrics.totalHours || 0) / activeDays).toFixed(1));
     const finishRate = Math.max(0, Math.min(100, Number((100 - Number(metrics.skipRatePct ?? 0)).toFixed(1))));
     const afterHours = surprises?.afterHoursAnthem || null;
 
-    // Discovery vs. Returning summary metrics
+    // Discovery vs. Returning summary aligned with Discovery Evolution
     const newUniqueSet = new Set();
     let newPlaysTotal = 0, returningPlaysTotal = 0;
     const discBestMap = new Map();
-    (evo.months || []).forEach(mo => {
-      newPlaysTotal += Number(mo.newPlays ?? (Number(mo.newReleasesPlays || 0) + Number(mo.backCatalogPlays || 0)));
+    const yearEvoMonths = (evo.months || []).filter(mo => !mo.month || mo.month.startsWith(`${cleanYear}-`));
+    const statEvoMonths = yearEvoMonths.filter(mo => !mo.isBaseline && mo.totalPlays >= 15);
+    const pctPool = statEvoMonths.length > 0 ? statEvoMonths : yearEvoMonths;
+    pctPool.forEach(mo => {
+      newPlaysTotal += Number(mo.newPlays || 0);
       returningPlaysTotal += Number(mo.returningPlays || 0);
+    });
+    yearEvoMonths.forEach(mo => {
       (mo.newTracks || []).forEach(tr => {
         const k = tr.id || tr.title;
         newUniqueSet.add(k);
@@ -200,26 +232,34 @@ export class ReplayVideoEngine {
     const totalEvoPlays = newPlaysTotal + returningPlaysTotal;
     const newPlayPct = totalEvoPlays > 0 ? Math.round((newPlaysTotal / totalEvoPlays) * 100) : 0;
     const topDiscoveries = Array.from(discBestMap.values()).sort((a, b) => b.discPlays - a.discPlays).slice(0, 3);
-    const uniqueSongs = (songsRes.topSongs || []).length || metrics.uniqueSongs || 0;
-    const uniqueArtists = (artistsRes.leaderboard || []).length || metrics.uniqueArtists || 0;
-    const uniqueAlbums = (songsRes.topAlbums || []).length || metrics.uniqueAlbums || 0;
+    const uniqueSongs = metrics.uniqueSongs || (songsRes.topSongs || []).length || 0;
+    const uniqueArtists = metrics.uniqueArtists || (artistsRes.leaderboard || []).length || 0;
+    const uniqueAlbums = metrics.uniqueAlbums || (songsRes.albumShowcase || []).length || 0;
 
     return {
       yearLabel: cleanYear,
+      rankByPlays,
       metrics,
       surprises,
+      monthlySeries,
       monthlyPlays,
+      monthlyHours,
+      peakSeriesIdx,
       monthInitials: MONTHS_SHORT.map(m => m[0]),
       peakMIdx,
-      peakMonthShort: MONTHS_SHORT[peakMIdx] || "Nov",
-      peakMonthName: MONTHS_FULL[peakMIdx] || "November",
-      peakMonthPlays: monthlyPlays[peakMIdx] || 0,
+      peakMonthShort: peakItem?.short || MONTHS_SHORT[peakMIdx] || "Nov",
+      peakMonthName: peakItem?.full || MONTHS_FULL[peakMIdx] || "November",
+      peakMonthPlays: peakItem?.plays || 0,
+      peakMonthHours: peakItem?.hours || 0,
       weekdayPlays,
+      weekdayHours,
+      weekdayVals,
       peakWIdx,
-      peakWeekdayName: ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"][peakWIdx] || "Saturday",
+      peakWeekdayName: ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"][peakWIdx] || metrics.peakDayOfWeek || "Monday",
       biggestDay,
       totalMinutes,
       avgPlaysPerDay,
+      avgHoursPerDay,
       finishRate,
       afterHoursTrack: afterHours?.title ? afterHours : (top5Songs[1] || topSong),
       afterHoursIsReal: Boolean(afterHours?.title),
@@ -875,7 +915,7 @@ export class ReplayVideoEngine {
     }
     if (sub) {
       const subSz = this.fitText(ctx, sub, 880, 28, 19, SANS, 600);
-      const subCol = fg === "#0A0A0F" ? "rgba(10,10,15,0.74)" : "rgba(255,255,255,0.88)";
+      const subCol = (fg === "#0A0A0F" || fg === "#09090B") ? "rgba(9,9,11,0.76)" : "rgba(255,255,255,0.88)";
       this.drawMaskedText(ctx, String(sub), 540, topY + 132, `600 ${subSz}px ${SANS}`, subCol, localT, 0.26, 0.55);
     }
     ctx.restore();
@@ -1162,17 +1202,20 @@ export class ReplayVideoEngine {
     ctx.fillStyle = "#09090B";
     ctx.beginPath(); ctx.roundRect(cx, cy, cw, ch, 38); ctx.fill();
 
-    const mp = d.monthlyPlays;
-    const maxMp = Math.max(1, ...mp);
+    const series = d.monthlySeries && d.monthlySeries.length ? d.monthlySeries : [{ initial: "J", short: "Jan", hours: 0, plays: 0 }];
+    const vals = series.map(item => d.rankByPlays ? item.plays : item.hours);
+    const maxVal = Math.max(1, ...vals);
     const gx0 = cx + 64, gx1 = cx + cw - 64, gyBase = cy + 540, gh = 340;
-    const pts = mp.map((v, i) => {
+    const denom = Math.max(1, series.length - 1);
+    const pts = vals.map((v, i) => {
       const mP = this.easeOutBack((localT - 0.28 - i * 0.06) / 0.52);
-      return { x: gx0 + (i / 11) * (gx1 - gx0), y: gyBase - (v / maxMp) * gh * this.clamp01(mP) };
+      const rawY = gyBase - (v / maxVal) * gh * this.clamp01(mP);
+      return { x: series.length === 1 ? (gx0 + gx1) / 2 : gx0 + (i / denom) * (gx1 - gx0), y: Math.min(gyBase, Math.max(gyBase - gh, rawY)) };
     });
 
     ctx.fillStyle = "rgba(255,255,255,0.58)"; ctx.font = `700 22px ${SANS}`;
     ctx.textAlign = "left";
-    ctx.fillText("YOUR YEAR IN MOTION", gx0, cy + 74);
+    ctx.fillText(d.rankByPlays ? "YOUR YEAR IN MOTION · PLAYS" : "YOUR YEAR IN MOTION · HOURS", gx0, cy + 74);
 
     ctx.strokeStyle = "rgba(255,255,255,0.07)"; ctx.lineWidth = 1.5;
     for (let k = 0; k <= 3; k++) {
@@ -1180,23 +1223,29 @@ export class ReplayVideoEngine {
       ctx.beginPath(); ctx.moveTo(gx0, gy); ctx.lineTo(gx1, gy); ctx.stroke();
     }
 
-    const traceW = this.easeOutExpo((localT - 0.24) / 1.25) * (gx1 - gx0 + 40);
-    ctx.save();
-    ctx.beginPath(); ctx.rect(gx0 - 10, cy, traceW, ch); ctx.clip();
+    if (pts.length >= 2) {
+      const traceW = this.easeOutExpo((localT - 0.24) / 1.25) * (gx1 - gx0 + 40);
+      ctx.save();
+      ctx.beginPath(); ctx.rect(gx0 - 14, cy + 100, traceW, gyBase - (cy + 100)); ctx.clip();
 
-    ctx.beginPath();
-    ctx.moveTo(pts[0].x, gyBase); ctx.lineTo(pts[0].x, pts[0].y);
-    this.traceSmoothSpline(ctx, pts, false);
-    ctx.lineTo(pts[pts.length - 1].x, gyBase); ctx.closePath();
-    const fg = ctx.createLinearGradient(0, gyBase - gh, 0, gyBase);
-    fg.addColorStop(0, "rgba(190,242,100,0.45)"); fg.addColorStop(1, "rgba(190,242,100,0.02)");
-    ctx.fillStyle = fg; ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, gyBase); ctx.lineTo(pts[0].x, pts[0].y);
+      this.traceSmoothSpline(ctx, pts, false);
+      ctx.lineTo(pts[pts.length - 1].x, gyBase); ctx.closePath();
+      const fg = ctx.createLinearGradient(0, gyBase - gh, 0, gyBase);
+      fg.addColorStop(0, "rgba(190,242,100,0.45)"); fg.addColorStop(1, "rgba(190,242,100,0.02)");
+      ctx.fillStyle = fg; ctx.fill();
 
-    ctx.beginPath(); this.traceSmoothSpline(ctx, pts, true);
-    ctx.strokeStyle = "#BEF264"; ctx.lineWidth = 8; ctx.lineCap = "round"; ctx.stroke();
-    ctx.restore();
+      ctx.beginPath(); this.traceSmoothSpline(ctx, pts, true);
+      ctx.strokeStyle = "#BEF264"; ctx.lineWidth = 8; ctx.lineCap = "round"; ctx.stroke();
+      ctx.restore();
+    } else if (pts.length === 1) {
+      ctx.beginPath(); ctx.moveTo(pts[0].x, gyBase); ctx.lineTo(pts[0].x, pts[0].y);
+      ctx.strokeStyle = "#BEF264"; ctx.lineWidth = 14; ctx.lineCap = "round"; ctx.stroke();
+    }
 
-    const pk = pts[d.peakMIdx];
+    const pkIdx = Math.min(pts.length - 1, Math.max(0, d.peakSeriesIdx || 0));
+    const pk = pts[pkIdx];
     const pkPop = this.easeOutBack((localT - 1.05) / 0.46);
     if (pk && pkPop > 0.01) {
       ctx.save(); ctx.globalAlpha = this.clamp01(pkPop);
@@ -1206,7 +1255,8 @@ export class ReplayVideoEngine {
       ctx.setLineDash([]);
       ctx.beginPath(); ctx.arc(pk.x, pk.y, 18 * pkPop, 0, Math.PI * 2); ctx.fillStyle = "#D9F99D"; ctx.fill();
       ctx.beginPath(); ctx.arc(pk.x, pk.y, 8 * pkPop, 0, Math.PI * 2); ctx.fillStyle = "#09090B"; ctx.fill();
-      const badge = `${d.peakMonthShort.toUpperCase()} · ${formatNumber(d.peakMonthPlays)}`;
+      const peakBadgeVal = d.rankByPlays ? formatNumber(d.peakMonthPlays) : `${d.peakMonthHours}h`;
+      const badge = `${d.peakMonthShort.toUpperCase()} · ${peakBadgeVal}`;
       ctx.font = `800 22px ${DISPLAY}`;
       const bw = ctx.measureText(badge).width + 36;
       const bx = Math.max(gx0 + bw / 2, Math.min(gx1 - bw / 2, pk.x));
@@ -1218,11 +1268,11 @@ export class ReplayVideoEngine {
     }
 
     ctx.textAlign = "center";
-    d.monthInitials.forEach((lbl, i) => {
+    series.forEach((item, i) => {
       if (!pts[i]) return;
-      ctx.fillStyle = i === d.peakMIdx ? "#D9F99D" : "rgba(255,255,255,0.58)";
+      ctx.fillStyle = i === pkIdx ? "#D9F99D" : "rgba(255,255,255,0.58)";
       ctx.font = `700 22px ${SANS}`;
-      ctx.fillText(lbl, pts[i].x, gyBase + 46);
+      ctx.fillText(item.initial, pts[i].x, gyBase + 46);
     });
     ctx.restore();
   }
@@ -1334,7 +1384,8 @@ export class ReplayVideoEngine {
     ctx.fillStyle = "#FDE047"; ctx.fillRect(0, 0, W, H);
     this.drawArchitecturalShapes(ctx, W, H, t, "rgba(9,9,11,0.055)", "rgba(255,255,255,0.22)", "pills");
 
-    this.drawPosterHeader(ctx, "FOUR CHAPTERS", `${d.peakMonthName} hit hardest`, `${formatNumber(d.peakMonthPlays)} plays in one month`, localT, "#09090B", "#09090B", 220);
+    const peakStat = d.rankByPlays ? `${formatNumber(d.peakMonthPlays)} plays in one month` : `${formatNumber(d.peakMonthHours)} hrs in one month`;
+    this.drawPosterHeader(ctx, "FOUR CHAPTERS", `${d.peakMonthName} hit hardest`, peakStat, localT, "#09090B", "#09090B", 265);
 
     const eras = (d.surprises?.eras || []).slice(0, 4);
     if (!eras.length) {
@@ -1363,8 +1414,9 @@ export class ReplayVideoEngine {
       ctx.fillText(String(era.monthsLabel || `Q${i + 1}`).toUpperCase(), -sz / 2 + 81, -sz / 2 + 33);
       ctx.fillStyle = "#09090B"; ctx.font = `800 26px ${SANS}`;
       ctx.fillText(this.truncateText(ctx, era.topSong?.title || era.topArtist || "—", 360), 0, sz / 2 + 38);
+      const eraStat = d.rankByPlays ? `${formatNumber(era.plays || 0)} plays` : `${era.hours || 0} hrs`;
       ctx.fillStyle = "rgba(9,9,11,0.72)"; ctx.font = `700 22px ${DISPLAY}`;
-      ctx.fillText(`${formatNumber(era.plays || 0)} plays`, 0, sz / 2 + 72);
+      ctx.fillText(eraStat, 0, sz / 2 + 72);
       ctx.restore();
     });
   }
@@ -1417,7 +1469,7 @@ export class ReplayVideoEngine {
     this.drawArchitecturalShapes(ctx, W, H, t, "rgba(167,139,250,0.08)", "rgba(255,255,255,0.04)", "squircles");
     this.drawPosterHeader(ctx, "YOUR WEEKLY PULSE", `${d.peakWeekdayName}s hit hardest`, `${formatNumber(d.avgPlaysPerDay)} plays on an average day`, localT, "#FFFFFF", "#C4B5FD", 230);
 
-    const wp = d.weekdayPlays;
+    const wp = d.weekdayVals || d.weekdayPlays;
     const maxW = Math.max(1, ...wp);
     const baseY = 1090, chartH = 420, barW = 92, gap = 24;
     const startX = (W - (7 * barW + 6 * gap)) / 2;
@@ -1435,7 +1487,8 @@ export class ReplayVideoEngine {
         ctx.textAlign = "center"; ctx.textBaseline = "middle";
         ctx.fillStyle = isPeak ? "#EDE9FE" : "rgba(255,255,255,0.86)";
         ctx.font = `800 21px ${DISPLAY}`;
-        ctx.fillText(formatNumber(Math.round(v * countP)), bx + barW / 2, baseY - bh - 24);
+        const valTxt = d.rankByPlays ? formatNumber(Math.round(v * countP)) : `${(v * countP).toFixed(0)}h`;
+        ctx.fillText(valTxt, bx + barW / 2, baseY - bh - 24);
       }
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
       ctx.fillStyle = isPeak ? "#C4B5FD" : "rgba(255,255,255,0.78)";
@@ -1511,7 +1564,8 @@ export class ReplayVideoEngine {
     if (!showArt) {
       this.drawPosterHeader(ctx, "YOUR #1 ANTHEM", "One song ruled your year…", "Wait for it…", localT, "#FFFFFF", "rgba(255,255,255,0.75)", 1110);
     } else {
-      this.drawPosterHeader(ctx, "YOUR #1 ANTHEM", d.topSong.title, `${d.topSong.artist} · ${formatNumber(d.topSong.plays)} plays`, localT - 1.25, "#FFFFFF", "#FFE4E6", 1110);
+      const anthemStat = d.rankByPlays ? `${d.topSong.artist} · ${formatNumber(d.topSong.plays)} plays` : `${d.topSong.artist} · ${((d.topSong.ms || 0) / 3600000).toFixed(1)} hrs`;
+      this.drawPosterHeader(ctx, "YOUR #1 ANTHEM", d.topSong.title, anthemStat, localT - 1.25, "#FFFFFF", "#FFE4E6", 1110);
     }
   }
 
@@ -1526,9 +1580,12 @@ export class ReplayVideoEngine {
     }
     ctx.restore();
     this.drawPosterHeader(ctx, "ON HEAVY ROTATION", "Top 5 Songs", "These five never left your queue", localT, "#FFFFFF", "#FFE4E6", 220);
-    const maxP = Math.max(1, d.top5Songs[0]?.plays || 1);
+    const maxVal = Math.max(1, d.rankByPlays ? (d.top5Songs[0]?.plays || 1) : (d.top5Songs[0]?.ms || 1));
     d.top5Songs.forEach((s, i) => {
-      this.drawBoldRow(ctx, 470 + i * 185, i + 1, this.getArt(s), s.title, s.artist, `${formatNumber(s.plays)} plays`, (s.plays || 1) / maxP, "#FFFFFF", "#FFFFFF", (localT - 0.10 - i * 0.11) / 0.48, "#FFE4E6");
+      const sVal = d.rankByPlays ? (s.plays || 1) : (s.ms || 1);
+      const hrs = ((s.ms || 0) / 3600000).toFixed(1);
+      const lbl = d.rankByPlays ? `${formatNumber(s.plays)} plays` : `${hrs}h · ${formatNumber(s.plays)}p`;
+      this.drawBoldRow(ctx, 470 + i * 185, i + 1, this.getArt(s), s.title, s.artist, lbl, sVal / maxVal, "#FFFFFF", "#FFFFFF", (localT - 0.10 - i * 0.11) / 0.48, "#FFE4E6");
     });
   }
 
@@ -1569,12 +1626,14 @@ export class ReplayVideoEngine {
       ctx.save(); ctx.translate(cx, cy); ctx.scale(Math.max(0.05, pop), Math.max(0.05, pop));
       this.drawArt(ctx, this.portraitCache.get(topA.name), -168, -168, 336, 336, 168, 1, topA.name, "#FFFFFF");
       ctx.restore();
-      this.drawPosterHeader(ctx, "YOUR #1 ARTIST", topA.name, `${formatNumber(topA.plays)} plays · ${topA.sharePercent || 0}% of your year`, revealT, "#FFFFFF", "#38BDF8", 225);
+      this.drawPosterHeader(ctx, "YOUR #1 ARTIST", topA.name, `${d.rankByPlays ? `${formatNumber(topA.plays)} plays` : `${topA.hours || 0} hrs · ${formatNumber(topA.plays)} plays`} · ${topA.sharePercent || 0}% of your year`, revealT, "#FFFFFF", "#38BDF8", 225);
 
       // Open editorial rows for #2-#5 (ZERO heavy dark boxes, 100% legible, cohesive Ice-Sky ramp!)
-      const maxOther = Math.max(1, d.top5Artists[1]?.plays || 1);
+      const maxOther = Math.max(1, d.rankByPlays ? (d.top5Artists[1]?.plays || 1) : (d.top5Artists[1]?.totalMs || 1));
       d.top5Artists.slice(1, 5).forEach((a, i) => {
         const rowT = (revealT - 0.14 - i * 0.08) / 0.45;
+        const aVal = d.rankByPlays ? (a.plays || 1) : (a.totalMs || 1);
+        const aLbl = d.rankByPlays ? `${formatNumber(a.plays)} plays` : `${a.hours || 0}h · ${formatNumber(a.plays)}p`;
         this.drawBoldRow(
           ctx,
           1135 + i * 138,
@@ -1582,8 +1641,8 @@ export class ReplayVideoEngine {
           this.portraitCache.get(a.name),
           a.name,
           null,
-          `${formatNumber(a.plays)} plays`,
-          (a.plays || 1) / maxOther,
+          aLbl,
+          aVal / maxOther,
           "#38BDF8",
           "#FFFFFF",
           rowT,

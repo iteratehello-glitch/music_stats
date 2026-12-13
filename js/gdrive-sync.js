@@ -70,7 +70,7 @@ class GoogleDriveSync {
   }
 
   isConfigured() {
-    return Boolean(this.config.clientId && this.config.folderId);
+    return Boolean(this.config.clientId && (this.config.folderId || this.config.lastSynced || this.hasValidToken()));
   }
 
   hasValidToken() {
@@ -123,6 +123,19 @@ class GoogleDriveSync {
       throw new Error(`Drive API error (${res.status}): ${text.slice(0, 140)}`);
     }
     return res;
+  }
+
+  async findOrCreateBackupFolder(name = "MuStats Backups") {
+    const q = encodeURIComponent(`mimeType='application/vnd.google-apps.folder' and name='${name}' and trashed=false`);
+    const url = `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)&pageSize=5`;
+    const res = await this.driveFetch(url);
+    const data = await res.json();
+    const existing = data.files && data.files[0];
+    if (existing) {
+      this.saveConfig({ folderId: existing.id, folderName: existing.name || name });
+      return existing;
+    }
+    return this.createBackupFolder(name);
   }
 
   async createBackupFolder(name = "MuStats Backups") {
@@ -200,8 +213,10 @@ class GoogleDriveSync {
     isLocalEmpty = false,
     localWatermark = ""
   } = {}) {
+    await this.ensureToken(true);
     if (!this.config.folderId) {
-      throw new Error("Link or create a Google Drive folder first.");
+      onProgress("Preparing MuStats cloud backup...");
+      await this.findOrCreateBackupFolder("MuStats Backups");
     }
 
     onProgress("Checking Drive...");

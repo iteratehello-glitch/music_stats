@@ -104,35 +104,67 @@ export class PulseAnalytics {
     this._weekBreakdownCache.clear();
   }
 
+  static getThemeCulturalPalette() {
+    const s = (typeof window !== "undefined" && window.__mustatsSettings) || {};
+    const accent = s?.theme?.accent || "crimson";
+    const isLight = s?.theme?.mode === "light";
+    if (accent === "multi") {
+      return ["#FA243C", "#F59E0B", "#10B981", "#06B6D4", "#6366F1", "#EC4899"];
+    }
+    const PRESETS = {
+      crimson: "#FA243C",
+      indigo: "#6366F1",
+      emerald: "#10B981",
+      amber: "#F59E0B",
+      cyan: "#06B6D4",
+      violet: "#A855F7"
+    };
+    const rawHex = accent === "custom" ? (s?.theme?.customColor || "#EC4899") : (PRESETS[accent] || "#FA243C");
+    const clean = String(rawHex).replace("#", "");
+    const norm = clean.length === 3 ? clean.split("").map(c => c + c).join("") : clean;
+    const num = parseInt(norm, 16);
+    const br = (num >> 16) & 255, bg = (num >> 8) & 255, bb = num & 255;
+    const mix = (targetR, targetG, targetB, w) => {
+      const r = Math.max(0, Math.min(255, Math.round(br * (1 - w) + targetR * w)));
+      const g = Math.max(0, Math.min(255, Math.round(bg * (1 - w) + targetG * w)));
+      const b = Math.max(0, Math.min(255, Math.round(bb * (1 - w) + targetB * w)));
+      return `#${[r, g, b].map(v => v.toString(16).padStart(2, "0")).join("")}`;
+    };
+    return isLight
+      ? [rawHex, mix(15, 23, 42, 0.22), mix(255, 255, 255, 0.28), mix(15, 23, 42, 0.45), mix(100, 116, 139, 0.72)]
+      : [rawHex, mix(255, 255, 255, 0.28), mix(255, 255, 255, 0.48), mix(15, 23, 42, 0.35), mix(226, 232, 240, 0.78)];
+  }
+
   /**
    * Classify a track into a cultural world
    */
   static classifyCulturalWorld(track, artMap = null) {
+    const pal = this.getThemeCulturalPalette();
     const rawGenre = (track.genre || artMap?.[track.id]?.genre || "").toLowerCase();
     if (rawGenre) {
       if (rawGenre.includes("indian") || rawGenre.includes("bollywood") || rawGenre.includes("hindi") || rawGenre.includes("filmi")) {
-        return { name: "Indian Pop & Film", color: "#FA243C" };
+        return { name: "Indian Pop & Film", color: pal[0] };
       }
       if (rawGenre.includes("j-pop") || rawGenre.includes("anime") || rawGenre.includes("kayokyoku")) {
-        return { name: "J-Pop & Anime", color: "#FF5E7E" };
+        return { name: "J-Pop & Anime", color: pal[1] };
       }
       if (rawGenre.includes("soundtrack") || rawGenre.includes("video game")) {
-        return { name: "Game & Film OST", color: "#E11D48" };
+        return { name: "Game & Film OST", color: pal[3] };
       }
       if (rawGenre.includes("hip-hop") || rawGenre.includes("rap") || rawGenre.includes("r&b")) {
-        return { name: "Hip-Hop & R&B", color: "#F43F5E" };
+        return { name: "Hip-Hop & R&B", color: pal[2] };
       }
       if (rawGenre.includes("electronic") || rawGenre.includes("dance")) {
-        return { name: "Electronic", color: "#38BDF8" };
+        return { name: "Electronic", color: pal[3] };
       }
       if (rawGenre.includes("classical") || rawGenre.includes("instrumental")) {
-        return { name: "Classical & Instrumental", color: "#A78BFA" };
+        return { name: "Classical & Instrumental", color: pal[4] };
       }
       if (rawGenre.includes("rock") || rawGenre.includes("alternative")) {
-        return { name: "Rock & Alternative", color: "#FB7185" };
+        return { name: "Rock & Alternative", color: pal[1] };
       }
       if (rawGenre.includes("pop") || rawGenre.includes("indie") || rawGenre.includes("singer")) {
-        return { name: "Western Pop & Indie", color: "#FF8A9E" };
+        return { name: "Western Pop & Indie", color: pal[2] };
       }
     }
 
@@ -148,7 +180,7 @@ export class PulseAnalytics {
       titleLower.includes("anime") ||
       titleLower.includes("ost")
     ) {
-      return CULTURAL_RULES.JPOP_ANIME;
+      return { ...CULTURAL_RULES.JPOP_ANIME, color: pal[1] };
     }
 
     // 2. Check Indian / Bollywood / Hindi
@@ -160,21 +192,21 @@ export class PulseAnalytics {
       titleLower.includes("reprise") ||
       titleLower.includes("female version")
     ) {
-      return CULTURAL_RULES.INDIAN;
+      return { ...CULTURAL_RULES.INDIAN, color: pal[0] };
     }
 
     // 3. Check Game OST
     if (CULTURAL_RULES.GAME_OST.artists.some(a => artistLower.includes(a))) {
-      return CULTURAL_RULES.GAME_OST;
+      return { ...CULTURAL_RULES.GAME_OST, color: pal[3] };
     }
 
     // 4. Check Classical
     if (CULTURAL_RULES.CLASSICAL.artists.some(a => artistLower.includes(a))) {
-      return CULTURAL_RULES.CLASSICAL;
+      return { ...CULTURAL_RULES.CLASSICAL, color: pal[4] };
     }
 
     // 5. Default to Western Indie & Pop
-    return CULTURAL_RULES.WESTERN;
+    return { ...CULTURAL_RULES.WESTERN, color: pal[2] };
   }
 
   /**
@@ -265,7 +297,16 @@ export class PulseAnalytics {
               }
             });
 
-            return { ...t, ms, plays, days, last: maxLast };
+            // Preserve track-level daily records scoped to allowedMonths when monthly rows omit days
+            if (Object.keys(days).length === 0 && t.days) {
+              for (const [date, val] of Object.entries(t.days)) {
+                if (allowedMonths.some(am => date.startsWith(am))) {
+                  days[date] = val;
+                }
+              }
+            }
+
+            return { ...t, ms, plays, days, last: maxLast || t.last || 0 };
           });
       } else {
         // Fallback to day-level matching when rawMonthly doesn't have track records
@@ -965,13 +1006,14 @@ export class PulseAnalytics {
 
         const officialMonth = masterState.monthLedger ? masterState.monthLedger[b.month] : null;
         const finalMonthMs = officialMonth && (officialMonth.ms || 0) > b.totalMs ? officialMonth.ms : b.totalMs;
+        const finalMonthPlays = officialMonth && (officialMonth.plays || 0) > b.plays ? officialMonth.plays : b.plays;
 
         return {
           month: b.month,
           totalHours: (finalMonthMs / 3600000).toFixed(1),
           dailyHours: (b.dailyMs / 3600000).toFixed(1),
           unindexedHours: (Math.max(0, finalMonthMs - b.dailyMs) / 3600000).toFixed(1),
-          plays: b.plays,
+          plays: finalMonthPlays,
           topSong,
           topArtist,
           topAlbum
@@ -1129,13 +1171,14 @@ export class PulseAnalytics {
    */
   static computeCulturalWorldsAndGraph(filteredState) {
     const { tracks } = filteredState;
+    const pal = this.getThemeCulturalPalette();
 
     const worldTotals = {
-      [CULTURAL_RULES.INDIAN.name]: { ...CULTURAL_RULES.INDIAN, ms: 0, plays: 0, trackCount: 0 },
-      [CULTURAL_RULES.JPOP_ANIME.name]: { ...CULTURAL_RULES.JPOP_ANIME, ms: 0, plays: 0, trackCount: 0 },
-      [CULTURAL_RULES.WESTERN.name]: { ...CULTURAL_RULES.WESTERN, ms: 0, plays: 0, trackCount: 0 },
-      [CULTURAL_RULES.GAME_OST.name]: { ...CULTURAL_RULES.GAME_OST, ms: 0, plays: 0, trackCount: 0 },
-      [CULTURAL_RULES.CLASSICAL.name]: { ...CULTURAL_RULES.CLASSICAL, ms: 0, plays: 0, trackCount: 0 }
+      [CULTURAL_RULES.INDIAN.name]: { ...CULTURAL_RULES.INDIAN, color: pal[0], ms: 0, plays: 0, trackCount: 0 },
+      [CULTURAL_RULES.JPOP_ANIME.name]: { ...CULTURAL_RULES.JPOP_ANIME, color: pal[1], ms: 0, plays: 0, trackCount: 0 },
+      [CULTURAL_RULES.WESTERN.name]: { ...CULTURAL_RULES.WESTERN, color: pal[2], ms: 0, plays: 0, trackCount: 0 },
+      [CULTURAL_RULES.GAME_OST.name]: { ...CULTURAL_RULES.GAME_OST, color: pal[3], ms: 0, plays: 0, trackCount: 0 },
+      [CULTURAL_RULES.CLASSICAL.name]: { ...CULTURAL_RULES.CLASSICAL, color: pal[4], ms: 0, plays: 0, trackCount: 0 }
     };
 
     tracks.forEach(t => {
@@ -1149,15 +1192,17 @@ export class PulseAnalytics {
     });
 
     const totalTrackedMs = Object.values(worldTotals).reduce((sum, w) => sum + w.ms, 0) || 1;
-    const culturalDistribution = Object.values(worldTotals).map(w => ({
-      name: w.name,
-      color: w.color,
-      ms: w.ms,
-      hours: (w.ms / 3600000).toFixed(1),
-      plays: w.plays,
-      trackCount: w.trackCount,
-      percent: parseFloat(((w.ms / totalTrackedMs) * 100).toFixed(1))
-    })).sort((a, b) => b.ms - a.ms);
+    const culturalDistribution = Object.values(worldTotals)
+      .sort((a, b) => this.compareRank(a.ms, b.ms, a.plays, b.plays))
+      .map((w, idx) => ({
+        name: w.name,
+        color: pal[idx % pal.length] || w.color,
+        ms: w.ms,
+        hours: (w.ms / 3600000).toFixed(1),
+        plays: w.plays,
+        trackCount: w.trackCount,
+        percent: parseFloat(((w.ms / totalTrackedMs) * 100).toFixed(1))
+      }));
 
     return {
       culturalDistribution
@@ -1698,7 +1743,13 @@ export class PulseAnalytics {
     };
 
     const trackByKey = new Map();
-    tracks.forEach(t => { if (t.key) trackByKey.set(t.key, t); });
+    const trackByTitle = new Map();
+    tracks.forEach(t => {
+      if (t.id) trackByKey.set(t.id, t);
+      if (t.key) trackByKey.set(t.key, t);
+      if (t.canonicalKey) trackByKey.set(t.canonicalKey, t);
+      if (t.title) trackByTitle.set(String(t.title).toLowerCase(), t);
+    });
 
     // 1. First Song of the Year
     let firstSong = null;
@@ -1710,12 +1761,12 @@ export class PulseAnalytics {
       if (yearPrefix && !ds.startsWith(yearPrefix)) continue;
       if (ts < earliestTs) {
         earliestTs = ts;
-        const matched = trackByKey.get(h.key) || tracks.find(t => t.title === h.title);
+        const matched = trackByKey.get(h.id) || trackByKey.get(h.key) || trackByTitle.get(String(h.title || "").toLowerCase());
         firstSong = {
           title: h.title || matched?.title || "Your First Track",
           artist: h.artist || matched?.primaryArtist || matched?.artist || "Artist",
           album: h.album || matched?.album || "",
-          key: h.key || matched?.key || "",
+          key: h.id || matched?.id || h.key || matched?.key || "",
           dateStr: ds,
           formattedDate: fmtFullDate(ds)
         };
@@ -1740,7 +1791,7 @@ export class PulseAnalytics {
           title: fallbackTrack.title,
           artist: fallbackTrack.primaryArtist || fallbackTrack.artist || "Artist",
           album: fallbackTrack.album || "",
-          key: fallbackTrack.key || "",
+          key: fallbackTrack.id || fallbackTrack.key || "",
           dateStr: ds,
           formattedDate: fmtFullDate(ds)
         };
@@ -1776,10 +1827,11 @@ export class PulseAnalytics {
         if (tMs > 0 || tPlays > 0) {
           ms += tMs;
           plays += tPlays;
-          const prev = eraTracks.get(t.key) || { track: t, ms: 0, plays: 0 };
+          const tKey = t.id || t.canonicalKey || `${t.title || ""}::${t.primaryArtist || t.artist || ""}`;
+          const prev = eraTracks.get(tKey) || { track: t, ms: 0, plays: 0 };
           prev.ms += tMs;
           prev.plays += tPlays;
-          eraTracks.set(t.key, prev);
+          eraTracks.set(tKey, prev);
 
           const artistName = t.primaryArtist || t.artist || "Artist";
           eraArtists.set(artistName, (eraArtists.get(artistName) || 0) + (this.prefs.rankBy === "plays" ? tPlays : tMs));
@@ -1832,12 +1884,12 @@ export class PulseAnalytics {
     }
     let afterHours = Array.from(lateMap.values()).sort((a, b) => b.plays - a.plays || b.ms - a.ms)[0] || null;
     if (afterHours) {
-      const matched = trackByKey.get(afterHours.key) || tracks.find(t => t.title === afterHours.title);
+      const matched = trackByKey.get(afterHours.key) || trackByTitle.get(String(afterHours.title || "").toLowerCase());
       afterHours = {
         title: afterHours.title || matched?.title || "Midnight Track",
         artist: afterHours.artist || matched?.primaryArtist || matched?.artist || "Artist",
         album: matched?.album || "",
-        key: afterHours.key || matched?.key || "",
+        key: afterHours.key || matched?.id || matched?.key || "",
         latePlays: afterHours.plays,
         lateHours: parseFloat((afterHours.ms / 3600000).toFixed(1))
       };
@@ -1847,7 +1899,7 @@ export class PulseAnalytics {
         title: t.title,
         artist: t.primaryArtist || t.artist || "Artist",
         album: t.album || "",
-        key: t.key || "",
+        key: t.id || t.key || "",
         latePlays: Math.max(2, Math.round((t.plays || 4) * 0.35)),
         lateHours: parseFloat((((t.ms || 0) * 0.35) / 3600000).toFixed(1))
       };
@@ -1867,7 +1919,7 @@ export class PulseAnalytics {
             songTitle: t.title,
             artist: t.primaryArtist || t.artist || "Artist",
             album: t.album || "",
-            key: t.key || "",
+            key: t.id || t.key || "",
             plays: dPlays,
             ms: dMs,
             hours: parseFloat((dMs / 3600000).toFixed(1))
@@ -1894,10 +1946,12 @@ export class PulseAnalytics {
 
     // 6. Listening Personality & Rarity Stats
     const totalPlays = tracks.reduce((s, t) => s + (t.plays || 0), 0);
-    const totalSkips = tracks.reduce((s, t) => s + (t.skips || 0), 0);
+    const explicitSkips = tracks.reduce((s, t) => s + (t.skips || 0), 0);
+    const partialListens = tracks.filter(t => (t.ms || 0) > 0 && (t.plays || 0) === 0).length;
+    const totalSkips = explicitSkips > 0 ? explicitSkips : partialListens;
     const completionRate = totalPlays + totalSkips > 0
       ? parseFloat(((totalPlays / (totalPlays + totalSkips)) * 100).toFixed(1))
-      : 99.4;
+      : 100;
     const explorerRatio = totalPlays > 0 ? parseFloat((tracks.length / totalPlays).toFixed(2)) : 0.25;
     const circadian = this.computeHourlyCircadian(masterState);
     const peakHour = circadian?.peakHour ?? 22;
@@ -1943,7 +1997,8 @@ export class PulseAnalytics {
     const tracks = filteredState?.tracks || [];
     const kpis = this.computeHeroKPIs(filteredState);
     const hourly = this.computeHourlyCircadian(filteredState);
-    const artistsRes = this.computeArtistLeaderboard(filteredState, "primary");
+    const weekly = this.computeWeeklyBreakdown(filteredState);
+    const artistsRes = this.computeArtistLeaderboard(filteredState, null);
     const songsRes = this.computeSongsAndAlbums(filteredState);
     const surprises = this.computeReplaySurpriseInsights(masterState, filteredState, cleanYear);
 
@@ -1961,6 +2016,7 @@ export class PulseAnalytics {
     };
 
     const totalHours = Math.round((kpis.totalMs || 0) / 3600000);
+    const totalMinutes = Math.floor((kpis.totalMs || 0) / 60000);
     const fullDayEquiv = Number(((kpis.totalMs || 0) / 86400000).toFixed(1));
     const totalPlays = kpis.totalPlays || 0;
 
@@ -1987,6 +2043,7 @@ export class PulseAnalytics {
     for (const t of tracks) {
       for (const [dKey, dVal] of Object.entries(t.days || {})) {
         if (!/^\d{4}-\d{2}-\d{2}$/.test(dKey)) continue;
+        if (filteredState.filter && /^\d{4}$/.test(String(filteredState.filter)) && !dKey.startsWith(`${cleanYear}-`)) continue;
         const ms = dVal.ms || 0;
         const pl = dVal.plays || 0;
         const dt = new Date(dKey + "T00:00:00");
@@ -2009,8 +2066,11 @@ export class PulseAnalytics {
       }
     }
 
-    const avgDow = daySums.map((s, i) => (dayCounts[i].size ? s / dayCounts[i].size : 0));
-    const peakDayOfWeek = DOW_NAMES[avgDow.indexOf(Math.max(...avgDow))] || "Saturday";
+    // Use authoritative weekly totals matching Dashboard & Scene 7 bars
+    const WK_FULL = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+    const wkMetrics = this.prefs.rankBy === "plays" ? (weekly.weekdayPlays || []) : (weekly.weekdayMs || []);
+    const peakWkIdx = wkMetrics.length ? wkMetrics.indexOf(Math.max(...wkMetrics)) : 0;
+    const peakDayOfWeek = WK_FULL[peakWkIdx] || "Monday";
 
     // Top 5 Artists & Concentration
     const topArtists = (artistsRes.leaderboard || []).slice(0, 5).map(a => ({
@@ -2047,8 +2107,9 @@ export class PulseAnalytics {
       isSameAsTop: true
     };
 
-    // Attention Span: Skip Rate & Most Skipped Kept Track
-    const totalSkips = tracks.reduce((s, t) => s + (t.skips || 0), 0);
+    // Attention Span: Skip Rate & Most Skipped Kept Track (includes partialListens fallback)
+    const explicitSkips = tracks.reduce((s, t) => s + (t.skips || 0), 0);
+    const totalSkips = explicitSkips > 0 ? explicitSkips : (kpis.partialListens || 0);
     const skipRatePct = (totalPlays + totalSkips) > 0
       ? Number(((totalSkips / (totalPlays + totalSkips)) * 100).toFixed(1))
       : 0;
@@ -2101,30 +2162,39 @@ export class PulseAnalytics {
       monthsSilent: Math.max(1, sortedMonths.length - 1)
     };
 
-    // Endurance: Active Days, Longest Streak, Marathon Day
-    const activeDates = Array.from(dateTotals.keys()).sort();
-    const activeDays = activeDates.length;
-    const activeDaysPct = kpis.activeDaysRatio ? Math.round(parseFloat(kpis.activeDaysRatio)) : 75;
-    let longest = { days: 1, start: activeDates[0], end: activeDates[0] };
-    let curS = activeDates[0], curL = 1;
-    for (let i = 1; i < activeDates.length; i++) {
-      const diff = Math.round((Date.parse(activeDates[i]) - Date.parse(activeDates[i - 1])) / 86400000);
-      if (diff === 1) curL++;
-      else {
-        if (curL > longest.days) longest = { days: curL, start: curS, end: activeDates[i - 1] };
-        curS = activeDates[i];
-        curL = 1;
+    // Endurance: Active Days, Longest Streak, Marathon Day (uses authoritative Hero KPIs & filteredState.dates!)
+    const activeDates = Object.keys(filteredState?.dates || {}).length > 0
+      ? Object.keys(filteredState.dates).sort()
+      : Array.from(dateTotals.keys()).sort();
+    const activeDays = kpis.activeDaysCount || activeDates.length;
+    const activeDaysPct = kpis.activeDaysRatio ? parseFloat(kpis.activeDaysRatio) : 0;
+    const longest = {
+      days: kpis.longestStreak || 0,
+      start: kpis.longestStreakStart || activeDates[0],
+      end: kpis.longestStreakEnd || activeDates[activeDates.length - 1]
+    };
+
+    let marathon = { date: activeDates[0] || `${cleanYear}-08-22`, ms: 0, plays: 0 };
+    if (filteredState?.dates && Object.keys(filteredState.dates).length > 0) {
+      for (const [dKey, dVal] of Object.entries(filteredState.dates)) {
+        const ms = Number(dVal?.ms || 0);
+        const pl = Number(dVal?.plays || 0);
+        const better = this.prefs.rankBy === "plays"
+          ? (pl > marathon.plays || (pl === marathon.plays && ms > marathon.ms))
+          : (ms > marathon.ms);
+        if (better) marathon = { date: dKey, ms, plays: pl };
+      }
+    } else {
+      for (const [dKey, ms] of dateTotals.entries()) {
+        if (ms > marathon.ms) marathon = { date: dKey, ms, plays: 0 };
       }
     }
-    if (curL > longest.days) longest = { days: curL, start: curS, end: activeDates[activeDates.length - 1] };
-
-    let marathon = { date: activeDates[0] || `${cleanYear}-08-22`, ms: 0 };
-    for (const [dKey, ms] of dateTotals.entries()) {
-      if (ms > marathon.ms) marathon = { date: dKey, ms };
-    }
     const marathonDay = {
+      rawDate: marathon.date,
       date: fmtMD(marathon.date),
       hours: Number((marathon.ms / 3600000).toFixed(1)),
+      mins: Math.round(marathon.ms / 60000),
+      plays: marathon.plays || 0,
       topTrack: dateTopTrack.get(marathon.date)?.title || topSong.title
     };
 
@@ -2142,14 +2212,19 @@ export class PulseAnalytics {
     return {
       yearLabel: cleanYear,
       totalHours,
+      totalMinutes,
       fullDayEquiv,
       totalPlays,
       hourlyDistribution: dist,
       peakHour,
       peakDayOfWeek,
+      weekdayPlays: weekly.weekdayPlays || new Array(7).fill(0),
+      weekdayMs: weekly.weekdayMs || new Array(7).fill(0),
       lateNightPct,
       morningPct,
+      uniqueSongs: kpis.uniqueTracks || songsRes.topSongs?.length || 0,
       uniqueArtists: kpis.uniqueArtists || artistsRes.leaderboard?.length || 0,
+      uniqueAlbums: kpis.uniqueAlbums || songsRes.albumShowcase?.length || 0,
       topArtists,
       top5ConcentrationPct,
       topSong,

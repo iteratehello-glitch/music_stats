@@ -22,7 +22,7 @@
  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
  <link rel="preconnect" href="https://is1-ssl.mzstatic.com" crossorigin />
  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
- <link rel="stylesheet" href="css/style.css?v=20261213n" />
+ <link rel="stylesheet" href="css/style.css?v=20261213r" />
  <script>
   (function(){try{var raw=localStorage.getItem("mustats_settings_v1");if(!raw)return;var s=JSON.parse(raw);var r=document.documentElement;var m=s&&s.theme&&s.theme.mode==="light"?"light":"dark";var a=(s&&s.theme&&s.theme.accent)||"crimson";var map={crimson:"#FA243C",indigo:"#6366F1",emerald:"#10B981",amber:"#F59E0B",cyan:"#06B6D4",violet:"#A855F7",multi:"#FA243C"};var hex=a==="custom"?(s.theme.customColor||"#EC4899"):(map[a]||"#FA243C");r.setAttribute("data-theme",m);r.setAttribute("data-accent",a);r.style.setProperty("--accent-crimson",hex);if(s&&s.data&&s.data.reducedMotion)r.classList.add("reduce-motion");}catch(e){}})();
  </script>
@@ -99,14 +99,6 @@
 
       <!-- Sidebar Footer -->
       <div class="sidebar-footer">
-        <button class="sidebar-profile-btn" id="btn-sidebar-settings" type="button" title="Profile, Theme & Data Settings">
-          <span class="sidebar-avatar-dot" id="sidebar-profile-avatar">M</span>
-          <span class="sidebar-profile-meta">
-            <span class="sidebar-profile-name" id="sidebar-profile-name">Settings</span>
-            <span class="sidebar-profile-sub" id="sidebar-profile-sub">Profile · Theme · Data</span>
-          </span>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-        </button>
         <div class="sidebar-status-pill">
           <span class="status-dot-crimson"></span>
           <span id="sidebar-watermark-text">Checking watermark...</span>
@@ -1269,7 +1261,7 @@
       <span style="font-size:11px; font-weight:700; color:var(--accent-crimson); text-transform:uppercase; letter-spacing:0.1em;">
         ARTIST DOSSIER
       </span>
-      <button class="drawer-close-btn" id="drawer-artist-close"></button>
+      <button class="drawer-close-btn" id="drawer-artist-close" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
     </div>
 
     <div style="display:flex; align-items:center; gap:16px; margin-bottom:20px;">
@@ -1277,6 +1269,16 @@
       <div>
         <h2 id="drawer-artist-name" style="font-size:20px; font-weight:700; color:#fff;">Artist Name</h2>
         <div id="drawer-artist-stats" style="font-size:12.5px; color:var(--text-secondary); margin-top:3px;">0 hrs • 0 plays</div>
+      </div>
+    </div>
+
+    <div id="drawer-artist-chart-wrap" style="margin-bottom:18px; padding:12px 14px; border-radius:14px; background:rgba(255,255,255,0.025); border:1px solid var(--border-glass);">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+        <span style="font-size:11px; font-weight:600; text-transform:uppercase; color:var(--text-tertiary); letter-spacing:0.06em;">Listening Over Time</span>
+        <span id="drawer-artist-chart-scope" style="font-size:11px; color:var(--text-secondary);"></span>
+      </div>
+      <div style="position:relative; height:150px; width:100%;">
+        <canvas id="drawer-artist-chart"></canvas>
       </div>
     </div>
 
@@ -1296,7 +1298,7 @@
           </span>
           <h2 style="font-size:20px; font-weight:700; color:#fff; margin-top:2px;">Library Updated</h2>
         </div>
-        <button class="drawer-close-btn modal-close-trigger"></button>
+        <button class="drawer-close-btn modal-close-trigger" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       </div>
 
       <p style="font-size:13px; color:var(--text-secondary); margin-bottom:18px;">
@@ -1338,7 +1340,7 @@
           </span>
           <h2 style="font-size:20px; font-weight:700; color:#fff; margin-top:2px;">Manage Database</h2>
         </div>
-        <button class="drawer-close-btn modal-close-trigger"></button>
+        <button class="drawer-close-btn modal-close-trigger" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       </div>
 
       <p style="font-size:12.5px; color:var(--text-secondary); margin-bottom:14px;">
@@ -1378,7 +1380,7 @@
         <span style="font-size:11px; font-weight:700; color:var(--accent-crimson); text-transform:uppercase; letter-spacing:0.1em;">
           SONG DOSSIER
         </span>
-        <button class="drawer-close-btn modal-close-trigger"></button>
+        <button class="drawer-close-btn modal-close-trigger" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       </div>
 
       <div class="song-deepdive-header">
@@ -1426,7 +1428,7 @@
         <span style="font-size:11px; font-weight:700; color:var(--accent-crimson); text-transform:uppercase; letter-spacing:0.1em;">
           ALBUM TRACKLIST
         </span>
-        <button class="drawer-close-btn modal-close-trigger"></button>
+        <button class="drawer-close-btn modal-close-trigger" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       </div>
 
       <div style="display:flex; gap:16px; align-items:center; margin-bottom:18px;">
@@ -1452,7 +1454,7 @@
           <div class="player-artist-name" id="player-artist">Artist</div>
         </div>
         <button class="player-btn-circle" id="player-play-btn" title="Play / Pause">▶</button>
-        <button class="player-btn-close" id="player-close-btn" title="Close"></button>
+        <button class="player-btn-close" id="player-close-btn" title="Close" aria-label="Close"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       </div>
       <div class="player-progress-line">
         <div class="player-progress-filled" id="player-progress"></div>
@@ -1510,17 +1512,8 @@
 
         <div class="cloud-sync-section">
           <h4 class="cloud-sync-heading">Google Drive Auto-Sync</h4>
-          <div style="display:flex; gap:8px; margin-top:6px; flex-wrap:wrap;">
-            <button class="btn-header-update" style="flex:1; justify-content:center;" id="btn-gdrive-login">Sign in with Google</button>
-            <button class="btn-cloud-secondary" id="btn-gdrive-create-folder" title="Create MuStats Backups folder">New Folder</button>
-          </div>
-          <div id="gdrive-folder-picker-wrap" class="hidden" style="margin-top:10px;">
-            <div style="font-size:11px; color:rgba(255,255,255,0.55); margin-bottom:6px;">Choose a Drive folder to sync backups from:</div>
-            <div id="gdrive-folder-list" style="max-height:160px; overflow-y:auto; display:flex; flex-direction:column; gap:4px; border:1px solid rgba(255,255,255,0.08); border-radius:10px; padding:6px; background:rgba(0,0,0,0.22);"></div>
-          </div>
-          <div style="display:flex; gap:8px; margin-top:10px; align-items:center;">
-            <button class="btn-cloud-secondary" style="flex:1; justify-content:center;" id="btn-gdrive-sync-now">Sync Now</button>
-            <span id="gdrive-linked-folder-label" style="font-size:11px; color:rgba(255,255,255,0.6); max-width:55%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">No folder selected</span>
+          <div style="display:flex; gap:8px; margin-top:8px;">
+            <button class="btn-header-update" style="flex:1; justify-content:center;" id="btn-gdrive-login">Sign in with Google &amp; Sync</button>
           </div>
           <div class="cloud-sync-meta">
             <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
@@ -1849,7 +1842,7 @@
   </div>
 
  <!-- Main ES Module Script Entrypoint -->
- <script type="module" src="js/app.js?v=20261213n"></script>
+ <script type="module" src="js/app.js?v=20261213r"></script>
 
 </body>
 </html>

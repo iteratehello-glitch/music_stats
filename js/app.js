@@ -12,7 +12,7 @@ import { pulseDB } from "./db.js";
 import { PulseAnalytics } from "./analytics.js";
 import { artEngine } from "./art-engine.js";
 import { pulsePlayer } from "./player.js";
-import { replayVideo } from "./replay-video.js?v=20261213o";
+import { replayVideo } from "./replay-video.js?v=20261213r";
 import { icon } from "./icons.js";
 import { gdriveSync } from "./gdrive-sync.js";
 import { generateDemoArchiveState } from "./sample-archive.js";
@@ -763,6 +763,7 @@ class BitChordPulseApp {
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        animation: { duration: 320, easing: "easeOutQuart" },
         plugins: {
           legend: { display: false },
           tooltip: {
@@ -831,6 +832,7 @@ class BitChordPulseApp {
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        animation: { duration: 320, easing: "easeOutQuart" },
         plugins: {
           legend: { display: false },
           tooltip: {
@@ -1607,6 +1609,7 @@ class BitChordPulseApp {
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        animation: { duration: 320, easing: "easeOutQuart" },
         plugins: {
           legend: { display: false },
           tooltip: {
@@ -2073,6 +2076,7 @@ class BitChordPulseApp {
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        animation: { duration: 320, easing: "easeOutQuart" },
         plugins: {
           legend: { display: false },
           tooltip: {
@@ -2735,6 +2739,7 @@ class BitChordPulseApp {
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        animation: { duration: 320, easing: "easeOutQuart" },
         plugins: {
           legend: { display: false },
           tooltip: {
@@ -2807,6 +2812,7 @@ class BitChordPulseApp {
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        animation: { duration: 320, easing: "easeOutQuart" },
         plugins: {
           legend: { display: false },
           tooltip: {
@@ -2867,6 +2873,7 @@ class BitChordPulseApp {
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        animation: { duration: 320, easing: "easeOutQuart" },
         plugins: {
           legend: { display: false },
           tooltip: {
@@ -2938,6 +2945,7 @@ class BitChordPulseApp {
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        animation: { duration: 320, easing: "easeOutQuart" },
         plugins: {
           legend: { display: false },
           tooltip: {
@@ -3684,17 +3692,18 @@ class BitChordPulseApp {
     const centerX = width / 2;
     const centerY = height / 2;
 
+    const pal = this.getThemePalette();
     const worldAnchors = {
-      "Indian Melodies & Indie": { x: centerX + (isMobile ? width * 0.05 : width * 0.08), y: centerY + height * 0.04, color: "#FA243C" },
-      "Western Indie & Pop": { x: centerX - (isMobile ? width * 0.22 : width * 0.28), y: centerY - (isMobile ? height * 0.16 : height * 0.12), color: "#FF8A9E" },
-      "J-Pop, Anime & Vocaloid": { x: centerX - (isMobile ? width * 0.20 : width * 0.24), y: centerY + (isMobile ? height * 0.22 : height * 0.26), color: "#FF5E7E" },
-      default: { x: centerX, y: centerY, color: "#FA243C" }
+      "Indian Melodies & Indie": { x: centerX + (isMobile ? width * 0.05 : width * 0.08), y: centerY + height * 0.04, color: pal.accent },
+      "Western Indie & Pop": { x: centerX - (isMobile ? width * 0.22 : width * 0.28), y: centerY - (isMobile ? height * 0.16 : height * 0.12), color: pal.accentRose },
+      "J-Pop, Anime & Vocaloid": { x: centerX - (isMobile ? width * 0.20 : width * 0.24), y: centerY + (isMobile ? height * 0.22 : height * 0.26), color: pal.accentRose },
+      default: { x: centerX, y: centerY, color: pal.accent }
     };
 
     const nodes = topArtists.map((a, i) => {
       const worldInfo = PulseAnalytics.classifyCulturalWorld({ artist: a.name, title: "" });
       const worldName = worldInfo?.name || "Indian Melodies & Indie";
-      const worldColor = worldInfo?.color || "#FA243C";
+      const worldColor = worldInfo?.color || pal.accent;
       const anchor = worldAnchors[worldName] || worldAnchors.default;
 
       // Deterministic Concentric Elliptical Orbit Geometry (Zero collisions, zero clipping)
@@ -4108,15 +4117,15 @@ class BitChordPulseApp {
         ctx.quadraticCurveTo(cx, cy, b.x, b.y);
 
         if (isHovered) {
-          ctx.strokeStyle = "#FA243C";
+          ctx.strokeStyle = pal.accent;
           ctx.lineWidth = Math.max(2.6, 1.8 + edge.count * 0.1);
           ctx.globalAlpha = 1.0;
         } else if (isDimmed) {
-          ctx.strokeStyle = "rgba(255, 255, 255, 0.10)";
+          ctx.strokeStyle = pal.isLight ? "rgba(15, 23, 42, 0.12)" : "rgba(255, 255, 255, 0.10)";
           ctx.lineWidth = 1;
           ctx.globalAlpha = 0.15;
         } else {
-          ctx.strokeStyle = "rgba(255, 255, 255, 0.10)";
+          ctx.strokeStyle = pal.isLight ? "rgba(15, 23, 42, 0.14)" : "rgba(255, 255, 255, 0.10)";
           ctx.lineWidth = 1.2;
           ctx.globalAlpha = 1.0;
         }
@@ -4133,7 +4142,7 @@ class BitChordPulseApp {
           const tw = ctx.measureText(badgeText).width;
           const pw = tw + 12;
           const ph = 16;
-          ctx.fillStyle = "#FA243C";
+          ctx.fillStyle = pal.accent;
           drawPill(ctx, qx - pw / 2, qy - ph / 2, pw, ph, 8);
           ctx.fillStyle = "#FFFFFF";
           ctx.textAlign = "center";
@@ -4148,6 +4157,7 @@ class BitChordPulseApp {
         const isHovered = (hoveredNode === node);
         const isConnected = hoveredNode && collabLookup.get(hoveredNode.nodeIndex).has(node.nodeIndex);
         const isDimmed = hoveredNode && !isHovered && !isConnected;
+        const nodeAccent = pal.isMulti ? pal.multiPalette[node.rank % pal.multiPalette.length] : pal.accent;
 
         ctx.save();
         if (isDimmed) {
@@ -4167,8 +4177,8 @@ class BitChordPulseApp {
 
         ctx.lineWidth = isHovered ? 3 : (isConnected ? 2.2 : (node.rank === 1 ? 2.2 : 1.25));
         ctx.strokeStyle = isHovered
-          ? "#FFFFFF"
-          : (isConnected ? "#FA243C" : (node.rank === 1 ? "#FA243C" : "rgba(255, 255, 255, 0.22)"));
+          ? (pal.isLight ? "#0F172A" : "#FFFFFF")
+          : (isConnected ? nodeAccent : (node.rank === 1 ? nodeAccent : (pal.isLight ? "rgba(15, 23, 42, 0.25)" : "rgba(255, 255, 255, 0.22)")));
         ctx.stroke();
         ctx.clip();
 
@@ -4191,9 +4201,9 @@ class BitChordPulseApp {
         const badgeY = node.y - r * 0.85 - badgeH / 2;
 
         ctx.save();
-        ctx.fillStyle = isHovered ? "#FA243C" : "#18181b";
+        ctx.fillStyle = isHovered ? nodeAccent : "#18181b";
         drawPill(ctx, badgeX, badgeY, badgeW, badgeH, 7);
-        ctx.strokeStyle = isHovered ? "#FA243C" : "rgba(255, 255, 255, 0.2)";
+        ctx.strokeStyle = isHovered ? nodeAccent : "rgba(255, 255, 255, 0.2)";
         ctx.lineWidth = 1;
         ctx.stroke();
         ctx.font = "700 9px Inter, -apple-system, sans-serif";
@@ -4206,7 +4216,7 @@ class BitChordPulseApp {
         // Artist Name & Hours Below Portrait
         ctx.save();
         ctx.textAlign = "center";
-        ctx.shadowColor = "rgba(0, 0, 0, 0.95)";
+        ctx.shadowColor = pal.isLight ? "rgba(255, 255, 255, 0.9)" : "rgba(0, 0, 0, 0.95)";
         ctx.shadowBlur = 6;
 
         let dispName = node.name;
@@ -4214,11 +4224,13 @@ class BitChordPulseApp {
         if (dispName.length > maxLen) dispName = dispName.slice(0, maxLen - 1) + "…";
 
         ctx.font = isHovered ? "bold 12px Inter, -apple-system, sans-serif" : (isMobile ? "600 9px Inter, -apple-system, sans-serif" : "600 11px Inter, -apple-system, sans-serif");
-        ctx.fillStyle = isHovered ? "#FFFFFF" : (isConnected ? "#FFFFFF" : "rgba(255, 255, 255, 0.92)");
+        ctx.fillStyle = pal.isLight
+          ? (isHovered ? "#0F172A" : "rgba(15, 23, 42, 0.92)")
+          : (isHovered ? "#FFFFFF" : (isConnected ? "#FFFFFF" : "rgba(255, 255, 255, 0.92)"));
         ctx.fillText(dispName, node.x, node.y + r + (isMobile ? 11 : 15));
 
         ctx.font = isMobile ? "500 8.5px Inter, -apple-system, sans-serif" : "500 9.5px Inter, -apple-system, sans-serif";
-        ctx.fillStyle = isHovered ? "#FF6B81" : (isConnected ? "#FF6B81" : "rgba(255, 255, 255, 0.65)");
+        ctx.fillStyle = isHovered ? pal.accentRose : (isConnected ? pal.accentRose : (pal.isLight ? "rgba(15, 23, 42, 0.65)" : "rgba(255, 255, 255, 0.65)"));
         ctx.fillText(`${node.hours}h • ${node.plays} plays`, node.x, node.y + r + (isMobile ? 22 : 28));
         ctx.restore();
 
@@ -4285,6 +4297,120 @@ class BitChordPulseApp {
     }
 
     if (drawer) drawer.classList.remove("hidden");
+    this.renderArtistDrawerChart(artistObj);
+ }
+
+ renderArtistDrawerChart(artistObj) {
+    const canvas = document.getElementById("drawer-artist-chart");
+    const scopeEl = document.getElementById("drawer-artist-chart-scope");
+    if (!canvas || typeof Chart === "undefined") return;
+
+    if (this.charts.artistDrawer) {
+      this.charts.artistDrawer.destroy();
+      this.charts.artistDrawer = null;
+    }
+
+    const dayTotals = new Map();
+    (artistObj.topTracks || []).forEach(t => {
+      for (const [dKey, val] of Object.entries(t.days || {})) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dKey)) continue;
+        const cur = dayTotals.get(dKey) || { ms: 0, plays: 0 };
+        cur.ms += Number(val?.ms || 0);
+        cur.plays += Number(val?.plays || 0);
+        dayTotals.set(dKey, cur);
+      }
+    });
+
+    const sortedDays = Array.from(dayTotals.keys()).sort();
+    const useDaily = sortedDays.length > 0 && sortedDays.length <= 45;
+    const rankByPlays = PulseAnalytics.prefs?.rankBy === "plays";
+
+    let labels = [];
+    let values = [];
+    if (useDaily) {
+      labels = sortedDays.map(d => formatDateFull(d).replace(/, \d{4}$/, ""));
+      values = sortedDays.map(d => {
+        const v = dayTotals.get(d);
+        return rankByPlays ? v.plays : Number((v.ms / 3600000).toFixed(2));
+      });
+    } else {
+      const monthTotals = new Map();
+      sortedDays.forEach(d => {
+        const ym = d.slice(0, 7);
+        const cur = monthTotals.get(ym) || { ms: 0, plays: 0 };
+        const dv = dayTotals.get(d);
+        cur.ms += dv.ms;
+        cur.plays += dv.plays;
+        monthTotals.set(ym, cur);
+      });
+      const sortedMonths = Array.from(monthTotals.keys()).sort();
+      labels = sortedMonths.map(ym => formatMonthLabel(ym, "short", false));
+      values = sortedMonths.map(ym => {
+        const v = monthTotals.get(ym);
+        return rankByPlays ? v.plays : Number((v.ms / 3600000).toFixed(2));
+      });
+    }
+
+    if (scopeEl) {
+      scopeEl.textContent = rankByPlays ? "Plays" : "Hours";
+    }
+
+    const cs = getComputedStyle(document.documentElement);
+    const accent = cs.getPropertyValue("--accent-crimson").trim() || "#FA243C";
+    const accentRgb = cs.getPropertyValue("--accent-rgb").trim() || "250, 36, 60";
+    const ctx = canvas.getContext("2d");
+    const grad = ctx.createLinearGradient(0, 0, 0, 150);
+    grad.addColorStop(0, `rgba(${accentRgb}, 0.35)`);
+    grad.addColorStop(1, `rgba(${accentRgb}, 0.0)`);
+
+    this.charts.artistDrawer = new Chart(ctx, {
+      type: "line",
+      data: {
+        labels: labels.length ? labels : ["No data"],
+        datasets: [{
+          label: artistObj.name,
+          data: values.length ? values : [0],
+          borderColor: accent,
+          backgroundColor: grad,
+          borderWidth: 2,
+          pointRadius: 0,
+          pointHitRadius: 12,
+          pointHoverRadius: 5,
+          pointBackgroundColor: accent,
+          tension: 0.35,
+          fill: true
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: { duration: 320, easing: "easeOutQuart" },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            backgroundColor: "rgba(24, 24, 27, 0.96)",
+            titleColor: "#FFFFFF",
+            bodyColor: "#E4E4E7",
+            borderColor: "rgba(255,255,255,0.14)",
+            borderWidth: 1,
+            callbacks: {
+              label: (c) => rankByPlays ? `${c.parsed.y} plays` : `${c.parsed.y} hrs`
+            }
+          }
+        },
+        scales: {
+          x: {
+            grid: { display: false },
+            ticks: { color: "rgba(255,255,255,0.48)", font: { size: 10 }, maxTicksLimit: 6 }
+          },
+          y: {
+            beginAtZero: true,
+            grid: { color: "rgba(255,255,255,0.06)" },
+            ticks: { color: "rgba(255,255,255,0.48)", font: { size: 10 }, maxTicksLimit: 4 }
+          }
+        }
+      }
+    });
  }
 
  /**
@@ -4840,9 +4966,6 @@ class BitChordPulseApp {
     if (playsChip) playsChip.textContent = `${track.plays || 0} plays`;
     if (daysChip) daysChip.textContent = `${daysCount} active days`;
 
-    // Render daily history mini bar chart
-    this.renderSongDailyHistoryChart(track);
-
     // Audio preview & YouTube triggers
     const playTrigger = document.getElementById("deepdive-play-trigger");
     const listenNowBtn = document.getElementById("deepdive-listen-now-btn");
@@ -4862,6 +4985,7 @@ class BitChordPulseApp {
     }
 
     if (modal) modal.classList.remove("hidden");
+    this.renderSongDailyHistoryChart(track);
  }
 
  renderSongDailyHistoryChart(track) {
@@ -4871,10 +4995,7 @@ class BitChordPulseApp {
     if (this.charts.songDailyHistory) this.charts.songDailyHistory.destroy();
 
     const daysEntries = Object.entries(track.days || {}).sort((a, b) => a[0].localeCompare(b[0]));
-    const labels = daysEntries.map(e => {
-      const parts = e[0].split("-");
-      return `${parts[1]}/${parts[2]}`;
-    });
+    const labels = daysEntries.map(e => formatDateFull(e[0]).replace(/, \d{4}$/, ""));
     const dataValues = daysEntries.map(e => Math.round((e[1].ms || 0) / 60000));
 
     const pal = this.getThemePalette();
@@ -4895,6 +5016,7 @@ class BitChordPulseApp {
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        animation: { duration: 320, easing: "easeOutQuart" },
         plugins: {
           legend: { display: false },
           tooltip: {
@@ -5034,6 +5156,7 @@ class BitChordPulseApp {
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        animation: { duration: 320, easing: "easeOutQuart" },
         plugins: {
           legend: { display: false },
           tooltip: {
@@ -5180,7 +5303,6 @@ class BitChordPulseApp {
                       <div class="disc-spot-plays">${pluralize(t.monthPlays || 0, "play")}</div>
                       <div class="disc-spot-dur">${durStr}</div>
                     </div>
-                    <button class="disc-play-btn" type="button" data-disc-play="${ti}" aria-label="Play ${safeTitle}">${icon("play", 12)}</button>
                   </div>
                 `;
               }).join("")}
@@ -5631,7 +5753,8 @@ class BitChordPulseApp {
     const triggerReplay = () => {
       if (this.masterState) {
         const yearLabel = (this.masterTimeMode === "yearly" && this.selectedYear) ? this.selectedYear : (this.availableYears?.[this.availableYears.length - 1] || "2026");
-        const filtered = PulseAnalytics.filterState(this.masterState, this.currentTimeframe, false);
+        // Always scope Replay consistently to the full selected year (never partial day/month/multi-year state!)
+        const filtered = PulseAnalytics.filterState(this.masterState, yearLabel, null);
         replayVideo.open(this.masterState, filtered, yearLabel);
       }
     };
@@ -5649,15 +5772,12 @@ class BitChordPulseApp {
       };
     }
 
-    // Cloud & Google Drive Sync Bottom Sheet (Client ID configured in js/gdrive-sync.js)
+    // Cloud & Google Drive Sync Bottom Sheet (Sign-in directly syncs, no folder management needed)
     const cloudModal = document.getElementById("cloud-sync-modal");
     const mobileSyncBtn = document.getElementById("btn-mobile-sync");
     const desktopSyncBtn = document.getElementById("btn-desktop-cloud-sync");
     const closeCloudBtn = document.getElementById("btn-close-cloud-sync");
     const loginBtn = document.getElementById("btn-gdrive-login");
-    const folderPickerWrap = document.getElementById("gdrive-folder-picker-wrap");
-    const folderListEl = document.getElementById("gdrive-folder-list");
-    const linkedLabelEl = document.getElementById("gdrive-linked-folder-label");
     const autoSyncChk = document.getElementById("gdrive-autosync-toggle");
     const lastSyncedEl = document.getElementById("gdrive-last-synced");
     const progressEl = document.getElementById("gdrive-progress-msg");
@@ -5666,11 +5786,8 @@ class BitChordPulseApp {
     const refreshCloudUI = () => {
       const cfg = gdriveSync.config || {};
       if (autoSyncChk) autoSyncChk.checked = Boolean(cfg.autoSync);
-      if (linkedLabelEl) {
-        linkedLabelEl.textContent = cfg.folderName || (cfg.folderId ? `Folder linked` : "No folder selected");
-      }
       if (loginBtn) {
-        loginBtn.textContent = gdriveSync.hasValidToken() ? "Switch Folder" : "Sign in with Google";
+        loginBtn.textContent = gdriveSync.hasValidToken() ? "Sync with Google Drive" : "Sign in with Google & Sync";
       }
       if (lastSyncedEl) {
         lastSyncedEl.textContent = cfg.lastSynced
@@ -5684,51 +5801,14 @@ class BitChordPulseApp {
     const setCloudMsg = (msg, isError = false) => {
       if (!progressEl) return;
       progressEl.classList.remove("hidden");
-      progressEl.style.color = isError ? "#F43F5E" : "#2DD4BF";
+      progressEl.style.color = isError ? "var(--accent-crimson)" : "#2DD4BF";
       progressEl.textContent = msg;
-    };
-
-    const loadFolderPicker = async () => {
-      try {
-        setCloudMsg("Signing in to Google Drive...");
-        await gdriveSync.ensureToken(true);
-        setCloudMsg("Loading your Drive folders...");
-        const folders = await gdriveSync.listFolders();
-        if (folderPickerWrap) folderPickerWrap.classList.remove("hidden");
-        if (folderListEl) {
-          if (folders.length === 0) {
-            folderListEl.innerHTML = `<div style="font-size:11.5px; color:rgba(255,255,255,0.55); padding:6px;">No folders found. Click "New Folder" to create one.</div>`;
-          } else {
-            folderListEl.innerHTML = folders.map(f => {
-              const active = f.id === gdriveSync.config.folderId;
-              return `<button class="btn-cloud-secondary" data-drive-folder-id="${f.id}" data-drive-folder-name="${String(f.name || "Folder").replace(/"/g, "&quot;")}" style="text-align:left; display:flex; justify-content:space-between; align-items:center; width:100%; ${active ? "border-color:#F43F5E; background:rgba(244,63,94,0.12);" : ""}"><span>${f.name}</span>${active ? `<span style="font-size:10px; color:#FB7185;">Selected</span>` : ""}</button>`;
-            }).join("");
-            folderListEl.querySelectorAll("[data-drive-folder-id]").forEach(btn => {
-              btn.onclick = () => {
-                const fid = btn.getAttribute("data-drive-folder-id");
-                const fname = btn.getAttribute("data-drive-folder-name");
-                gdriveSync.saveConfig({ folderId: fid, folderName: fname });
-                refreshCloudUI();
-                setCloudMsg(`Selected folder: ${fname}`);
-                folderListEl.querySelectorAll("[data-drive-folder-id]").forEach(b => {
-                  const isAct = b === btn;
-                  b.style.borderColor = isAct ? "#F43F5E" : "";
-                  b.style.background = isAct ? "rgba(244,63,94,0.12)" : "";
-                });
-              };
-            });
-          }
-        }
-        refreshCloudUI();
-        setCloudMsg("Pick a folder above, then click Sync Now.");
-      } catch (err) {
-        setCloudMsg(err?.message || "Google sign-in failed", true);
-      }
     };
 
     const runDriveSync = async () => {
       try {
-        setCloudMsg("Checking Drive...");
+        if (loginBtn) loginBtn.disabled = true;
+        setCloudMsg("Signing in to Google Drive...");
         await gdriveSync.syncFolder({
           onProgress: msg => setCloudMsg(msg),
           isLocalEmpty: !this.masterState?.tracks?.length,
@@ -5743,6 +5823,8 @@ class BitChordPulseApp {
         refreshCloudUI();
       } catch (err) {
         setCloudMsg(err?.message || "Sync failed", true);
+      } finally {
+        if (loginBtn) loginBtn.disabled = false;
       }
     };
 
@@ -5753,7 +5835,7 @@ class BitChordPulseApp {
     };
     if (mobileSyncBtn) mobileSyncBtn.onclick = openCloudSheet;
     if (desktopSyncBtn) desktopSyncBtn.onclick = openCloudSheet;
-    if (loginBtn) loginBtn.onclick = loadFolderPicker;
+    if (loginBtn) loginBtn.onclick = runDriveSync;
     if (closeCloudBtn && cloudModal) closeCloudBtn.onclick = () => cloudModal.classList.add("hidden");
     cloudModal?.addEventListener("click", e => {
       if (e.target === cloudModal) cloudModal.classList.add("hidden");
@@ -5768,31 +5850,6 @@ class BitChordPulseApp {
     document.getElementById("btn-sheet-open-db")?.addEventListener("click", () => {
       cloudModal?.classList.add("hidden");
       document.getElementById("btn-sidebar-db")?.click();
-    });
-    document.getElementById("btn-gdrive-create-folder")?.addEventListener("click", async () => {
-      if (!gdriveSync.hasValidToken()) {
-        setCloudMsg("Please sign in with Google first.", true);
-        return;
-      }
-      try {
-        setCloudMsg("Creating MuStats Backups folder...");
-        const folder = await gdriveSync.createBackupFolder("MuStats Backups");
-        refreshCloudUI();
-        setCloudMsg(`Created & linked folder: ${folder.name || "MuStats Backups"}`);
-      } catch (err) {
-        setCloudMsg(err?.message || "Could not create folder", true);
-      }
-    });
-    document.getElementById("btn-gdrive-sync-now")?.addEventListener("click", () => {
-      if (!gdriveSync.hasValidToken()) {
-        setCloudMsg("Please sign in with Google first.", true);
-        return;
-      }
-      if (!gdriveSync.config.folderId) {
-        setCloudMsg("Please choose or create a Drive folder first.", true);
-        return;
-      }
-      runDriveSync();
     });
 
     // Shared Hierarchical Calendar Picker (Custom Range & Daily)
@@ -6378,18 +6435,66 @@ class BitChordPulseApp {
       }
     };
 
+    let hasPendingRerender = false;
+    let hasPendingSortSync = false;
+
+    const markPending = (syncSort = false) => {
+      hasPendingRerender = true;
+      if (syncSort) hasPendingSortSync = true;
+      if (doneBtn) doneBtn.textContent = "Save & Apply";
+    };
+
+    const showApplyingOverlay = (visible) => {
+      let ov = document.getElementById("settings-applying-overlay");
+      if (!ov && visible) {
+        ov = document.createElement("div");
+        ov.id = "settings-applying-overlay";
+        ov.style.cssText = "position:fixed;inset:0;z-index:99999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:rgba(9,9,11,0.72);backdrop-filter:blur(10px);color:#fff;font-family:inherit;font-size:14px;font-weight:600;";
+        ov.innerHTML = `<div style="width:28px;height:28px;border:3px solid rgba(255,255,255,0.2);border-top-color:var(--accent-crimson);border-radius:50%;animation:rvSpin 0.7s linear infinite;"></div><span>Applying settings…</span>`;
+        document.body.appendChild(ov);
+      }
+      if (ov) ov.style.display = visible ? "flex" : "none";
+    };
+
+    const commitAndClose = () => {
+      modal?.classList.add("hidden");
+      if (!hasPendingRerender) return;
+      const doSortSync = hasPendingSortSync;
+      hasPendingRerender = false;
+      hasPendingSortSync = false;
+      if (doneBtn) doneBtn.textContent = "Done";
+      if (!this.masterState || !this.masterState.tracks?.length) {
+        this.syncAnalyticsPreferences();
+        this.syncProfileUI();
+        return;
+      }
+      showApplyingOverlay(true);
+      requestAnimationFrame(() => {
+        setTimeout(() => {
+          try {
+            applyAndRerender(doSortSync);
+          } finally {
+            showApplyingOverlay(false);
+          }
+        }, 16);
+      });
+    };
+
     openTriggers.forEach(btn => {
       btn.addEventListener("click", () => {
+        hasPendingRerender = false;
+        hasPendingSortSync = false;
+        if (doneBtn) doneBtn.textContent = "Done";
         syncModalFields();
         switchSettingsTab("profile");
         modal?.classList.remove("hidden");
       });
     });
 
-    closeBtn?.addEventListener("click", () => modal?.classList.add("hidden"));
-    doneBtn?.addEventListener("click", () => modal?.classList.add("hidden"));
+    closeBtn?.addEventListener("click", commitAndClose);
+    doneBtn?.addEventListener("click", commitAndClose);
     modal?.addEventListener("click", e => {
-      if (e.target === modal) modal.classList.add("hidden");
+      if (e.target === modal) commitAndClose();
     });
 
     tabBtns.forEach(btn => {
@@ -6411,12 +6516,13 @@ class BitChordPulseApp {
     };
     [nameIn, ageIn, genreIn, bioIn].forEach(el => el?.addEventListener("input", handleProfileInput));
 
-    // Theme mode (Dark / Light)
+    // Theme mode (Dark / Light) — instant CSS preview, defer heavy chart re-render until Save
     modeBtns.forEach(btn => {
       btn.addEventListener("click", () => {
         settingsManager.update({ theme: { mode: btn.getAttribute("data-theme-mode") } });
+        settingsManager.applyToDOM();
         syncModalFields();
-        applyAndRerender(false);
+        markPending(false);
       });
     });
 
@@ -6428,23 +6534,25 @@ class BitChordPulseApp {
           customColorIn?.click();
         }
         settingsManager.update({ theme: { accent: id } });
+        settingsManager.applyToDOM();
         syncModalFields();
-        applyAndRerender(false);
+        markPending(false);
       });
     });
 
     customColorIn?.addEventListener("input", () => {
       settingsManager.update({ theme: { accent: "custom", customColor: customColorIn.value } });
+      settingsManager.applyToDOM();
       syncModalFields();
-      applyAndRerender(false);
+      markPending(false);
     });
 
-    // Data & Ranking Preferences
+    // Data & Ranking Preferences (deferred until Save & Apply)
     rankBtns.forEach(btn => {
       btn.addEventListener("click", () => {
         settingsManager.update({ data: { rankBy: btn.getAttribute("data-rank-by") } });
         syncModalFields();
-        applyAndRerender(true);
+        markPending(true);
       });
     });
 
@@ -6452,35 +6560,37 @@ class BitChordPulseApp {
       btn.addEventListener("click", () => {
         settingsManager.update({ data: { creditMode: btn.getAttribute("data-credit-mode") } });
         syncModalFields();
-        applyAndRerender(false);
+        markPending(false);
       });
     });
 
     chk24h?.addEventListener("change", () => {
       settingsManager.update({ data: { timeFormat: chk24h.checked ? "24h" : "12h" } });
-      applyAndRerender(false);
+      markPending(false);
     });
 
     chkMerge?.addEventListener("change", () => {
       settingsManager.update({ data: { mergeDuplicates: Boolean(chkMerge.checked) } });
-      applyAndRerender(false);
+      markPending(false);
     });
 
     chkPartials?.addEventListener("change", () => {
       settingsManager.update({ data: { excludePartials: Boolean(chkPartials.checked) } });
-      applyAndRerender(false);
+      markPending(false);
     });
 
     chkReduced?.addEventListener("change", () => {
       settingsManager.update({ data: { reducedMotion: Boolean(chkReduced.checked) } });
-      applyAndRerender(false);
+      settingsManager.applyToDOM();
+      markPending(false);
     });
 
     resetBtn?.addEventListener("click", () => {
       settingsManager.reset();
+      settingsManager.applyToDOM();
       syncModalFields();
-      applyAndRerender(true);
-      this.showToast("Settings Reset", "Restored default Dark Crimson & Hours ranking", "info");
+      markPending(true);
+      this.showToast("Settings Reset", "Press Save & Apply to refresh charts", "info");
     });
 
     syncModalFields();
@@ -6640,7 +6750,7 @@ class BitChordPulseApp {
       background: rgba(18, 18, 24, 0.94);
       backdrop-filter: blur(25px);
       border: 1px solid rgba(255, 255, 255, 0.1);
-      border-left: 4px solid #FA243C;
+      border-left: 4px solid var(--accent-crimson);
       border-radius: 12px;
       padding: 10px 16px;
       box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
