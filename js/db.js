@@ -218,7 +218,16 @@ export class PulseDB {
       raw = rawJsonInput;
     }
 
-    if (!raw || !raw.listening || !Array.isArray(raw.listening)) {
+    if (!raw || typeof raw !== "object") {
+      throw new Error("Invalid backup JSON: file is empty or malformed.");
+    }
+
+    // Route MuStats master snapshots cleanly instead of failing on missing 'listening'
+    if (!Array.isArray(raw.listening) && Array.isArray(raw.tracks)) {
+      return this.restoreMasterSnapshot(raw, fileName);
+    }
+
+    if (!Array.isArray(raw.listening)) {
       throw new Error("Invalid BitChord backup JSON: missing 'listening' array.");
     }
 
@@ -770,6 +779,85 @@ export class PulseDB {
   }
 
   /**
+   * Restores a MuStats master snapshot as the final authoritative local database
+   * (clears local stores first so overlapping Drive/local data never doubles).
+   */
+  async restoreMasterSnapshot(snapshotInput, fileName = "mustats-master.json") {
+    await this.init();
+    const snap = typeof snapshotInput === "string" ? JSON.parse(snapshotInput) : snapshotInput;
+    if (!snap || typeof snap !== "object") {
+      throw new Error("Invalid master snapshot JSON.");
+    }
+    if (Array.isArray(snap.listening) && !Array.isArray(snap.tracks)) {
+      await this.resetDatabase();
+      return this.syncBackup(snap, fileName);
+    }
+    if (!Array.isArray(snap.tracks)) {
+      throw new Error("Invalid master snapshot JSON: missing 'tracks' array.");
+    }
+
+    const storeNames = ["meta", "syncHistory", "tracks", "monthly", "hourlyLedger", "searchHistory"];
+    const tx = this._transaction(storeNames, "readwrite");
+    storeNames.forEach(name => tx.objectStore(name).clear());
+
+    const tracksStore = tx.objectStore("tracks");
+    for (const t of snap.tracks) {
+      if (t && t.id) tracksStore.put(t);
+    }
+
+    const monthlyStore = tx.objectStore("monthly");
+    for (const m of snap.monthly || []) {
+      if (!m || !m.month || !m.trackId) continue;
+      monthlyStore.put({ ...m, compositeKey: m.compositeKey || `${m.month}__${m.trackId}` });
+    }
+
+    const hourlyStore = tx.objectStore("hourlyLedger");
+    for (const h of snap.hourlyLedger || []) {
+      if (h) {
+        const copy = { ...h };
+        delete copy.id;
+        hourlyStore.put(copy);
+      }
+    }
+
+    const searchStore = tx.objectStore("searchHistory");
+    for (const s of snap.searchHistory || []) {
+      if (s && s.query) searchStore.put(s);
+    }
+
+    const syncStore = tx.objectStore("syncHistory");
+    for (const sh of snap.syncHistory || []) {
+      if (sh && sh.id) syncStore.put(sh);
+    }
+
+    const metaStore = tx.objectStore("meta");
+    const watermark = snap.watermark || snap.exportedAt || new Date().toISOString();
+    metaStore.put({ key: "lastSyncedWatermark", value: watermark });
+    if (snap.dayLedger) metaStore.put({ key: "dayLedger", value: snap.dayLedger });
+    if (snap.monthLedger) metaStore.put({ key: "monthLedger", value: snap.monthLedger });
+    if (snap.audiophile) metaStore.put({ key: "audiophile", value: snap.audiophile });
+    if (snap.settings) metaStore.put({ key: "settings", value: snap.settings });
+
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+
+    const totalMs = (snap.tracks || []).reduce((sum, t) => sum + (Number(t.ms) || 0), 0);
+    const totalPlays = (snap.tracks || []).reduce((sum, t) => sum + (Number(t.plays) || 0), 0);
+    return {
+      isMasterRestore: true,
+      fileName,
+      watermark,
+      deltaMsAdded: 0,
+      deltaPlaysAdded: 0,
+      newTracksCount: snap.tracks.length,
+      totalMs,
+      totalPlays
+    };
+  }
+
+  /**
    * Exports full merged master database as JSON string
    */
   async exportMasterBackup() {
@@ -781,6 +869,8 @@ export class PulseDB {
       audiophile: state.audiophile,
       settings: state.settings,
       syncHistory: state.syncHistory,
+      dayLedger: state.dayLedger || {},
+      monthLedger: state.monthLedger || {},
       totalTracks: state.tracks.length,
       tracks: state.tracks,
       monthly: state.monthly,

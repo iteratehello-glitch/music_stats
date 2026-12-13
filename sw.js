@@ -2,7 +2,7 @@
  * MuStats - Offline PWA Service Worker
  */
 
-const CACHE_NAME = "mustats-v49";
+const CACHE_NAME = "mustats-v50";
 const ASSETS_TO_CACHE = [
   "./",
   "./index.html",

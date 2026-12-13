@@ -209,6 +209,7 @@ class GoogleDriveSync {
   async syncFolder({
     onProgress = () => { },
     onMergeJson = async () => { },
+    onRestoreMaster = null,
     getMasterSnapshot = async () => null,
     isLocalEmpty = false,
     localWatermark = ""
@@ -228,50 +229,93 @@ class GoogleDriveSync {
     }
 
     let mergedCount = 0;
+    let restoredFromMaster = false;
 
-    // 1. Pull master copy if newer or local DB is empty
+    // 1. Drive master copy is FINAL / authoritative — replace local cleanly without doubling
     if (masterFile) {
       const prevMasterMod = this.syncedFiles[masterFile.id]?.modifiedTime || "";
-      const isNewer = !localWatermark || new Date(masterFile.modifiedTime) > new Date(localWatermark);
-      if (isLocalEmpty || (masterFile.modifiedTime !== prevMasterMod && isNewer)) {
-        onProgress("Pulling cloud master copy...");
+      const masterTime = new Date(masterFile.modifiedTime || 0).getTime();
+      const shouldRestore = isLocalEmpty || masterFile.modifiedTime !== prevMasterMod;
+
+      if (shouldRestore) {
+        onProgress("Restoring authoritative cloud master copy...");
         const masterJson = await this.downloadJsonFile(masterFile.id);
-        await onMergeJson(masterJson, masterFile.name, true);
+        if (typeof onRestoreMaster === "function") {
+          await onRestoreMaster(masterJson, masterFile.name);
+        } else {
+          await onMergeJson(masterJson, masterFile.name, true);
+        }
         this.syncedFiles[masterFile.id] = { fileId: masterFile.id, modifiedTime: masterFile.modifiedTime };
         this.saveSyncedFiles();
         mergedCount++;
+        restoredFromMaster = true;
       }
-    }
 
-    // 2. Pull any new/updated incremental backup JSON files
-    const backups = files.filter(f => f.name !== MASTER_FILENAME);
-    for (const file of backups) {
-      const prev = this.syncedFiles[file.id];
-      if (!prev || prev.modifiedTime !== file.modifiedTime) {
-        onProgress(`Downloading ${file.name}...`);
+      // Only ingest backup JSONs strictly NEWER than the Drive master copy
+      const backups = files
+        .filter(f => f.name !== MASTER_FILENAME)
+        .filter(f => {
+          const prev = this.syncedFiles[f.id];
+          const fTime = new Date(f.modifiedTime || 0).getTime();
+          if (fTime <= masterTime) return false;
+          return !prev || prev.modifiedTime !== f.modifiedTime;
+        })
+        .sort((a, b) => new Date(a.modifiedTime || 0) - new Date(b.modifiedTime || 0));
+
+      for (const file of backups) {
+        onProgress(`Downloading newer backup ${file.name}...`);
         const json = await this.downloadJsonFile(file.id);
         await onMergeJson(json, file.name, false);
         this.syncedFiles[file.id] = { fileId: file.id, modifiedTime: file.modifiedTime };
         this.saveSyncedFiles();
         mergedCount++;
       }
-    }
 
-    // 3. Push updated consolidated master copy back to Drive
-    if (mergedCount > 0 || !masterFile) {
+      // Push updated master copy only if newer backups were merged on top of it
+      if (mergedCount > (restoredFromMaster ? 1 : 0)) {
+        const snap = await getMasterSnapshot();
+        if (snap) {
+          onProgress("Updating cloud master copy...");
+          await this.pushMasterCopy(snap, this.config.folderId);
+        }
+      }
+    } else {
+      // No master file yet: take the latest Drive backup as authoritative if present
+      const backups = files
+        .filter(f => f.name !== MASTER_FILENAME)
+        .sort((a, b) => new Date(a.modifiedTime || 0) - new Date(b.modifiedTime || 0));
+
+      if (backups.length > 0) {
+        const latest = backups[backups.length - 1];
+        onProgress(`Applying ${latest.name}...`);
+        const json = await this.downloadJsonFile(latest.id);
+        if (typeof onRestoreMaster === "function") {
+          await onRestoreMaster(json, latest.name);
+        } else {
+          await onMergeJson(json, latest.name, true);
+        }
+        backups.forEach(f => {
+          this.syncedFiles[f.id] = { fileId: f.id, modifiedTime: f.modifiedTime };
+        });
+        this.saveSyncedFiles();
+        mergedCount++;
+      }
+
       const snap = await getMasterSnapshot();
-      if (snap) {
-        onProgress("Updating cloud master copy...");
+      if (snap && (snap.tracks?.length > 0)) {
+        onProgress("Creating cloud master copy...");
         await this.pushMasterCopy(snap, this.config.folderId);
       }
     }
 
     this.saveConfig({ lastSynced: new Date().toISOString() });
-    const msg = mergedCount > 0
-      ? `Synced ${mergedCount} file${mergedCount === 1 ? "" : "s"} & updated master copy`
-      : "Already up to date";
+    const msg = restoredFromMaster && mergedCount === 1
+      ? "Synced authoritative master copy from Drive"
+      : (mergedCount > 0
+        ? `Synced ${mergedCount} file${mergedCount === 1 ? "" : "s"} & updated master copy`
+        : "Already up to date");
     onProgress(msg);
-    return { mergedCount, message: msg };
+    return { mergedCount, restoredFromMaster, message: msg };
   }
 }
 

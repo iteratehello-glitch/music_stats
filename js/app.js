@@ -12,7 +12,7 @@ import { pulseDB } from "./db.js";
 import { PulseAnalytics } from "./analytics.js";
 import { artEngine } from "./art-engine.js";
 import { pulsePlayer } from "./player.js";
-import { replayVideo } from "./replay-video.js?v=20261213r";
+import { replayVideo } from "./replay-video.js?v=20261213s";
 import { icon } from "./icons.js";
 import { gdriveSync } from "./gdrive-sync.js";
 import { generateDemoArchiveState } from "./sample-archive.js";
@@ -5812,8 +5812,18 @@ class BitChordPulseApp {
         await gdriveSync.syncFolder({
           onProgress: msg => setCloudMsg(msg),
           isLocalEmpty: !this.masterState?.tracks?.length,
-          localWatermark: this.masterState?.lastUpdated || "",
-          getMasterSnapshot: async () => this.masterState,
+          localWatermark: this.masterState?.watermark || "",
+          getMasterSnapshot: async () => {
+            if (!this.masterState?.tracks?.length) return null;
+            return JSON.parse(await pulseDB.exportMasterBackup());
+          },
+          onRestoreMaster: async (json, fileName) => {
+            await pulseDB.restoreMasterSnapshot(json, fileName);
+            PulseAnalytics._filterCache?.clear();
+            this.masterState = await pulseDB.getMasterState();
+            this.renderApplication();
+            this.showToast("Drive Sync Complete", `Restored authoritative copy from ${fileName}`, "success");
+          },
           onMergeJson: async (json, fileName) => {
             const blob = new Blob([JSON.stringify(json)], { type: "application/json" });
             const file = new File([blob], fileName, { type: "application/json" });
