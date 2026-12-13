@@ -12,12 +12,12 @@ import { pulseDB } from "./db.js";
 import { PulseAnalytics } from "./analytics.js";
 import { artEngine } from "./art-engine.js";
 import { pulsePlayer } from "./player.js";
-import { replayVideo } from "./replay-video.js?v=20261213v";
+import { replayVideo } from "./replay-video.js?v=20261213w";
 import { icon } from "./icons.js";
 import { gdriveSync } from "./gdrive-sync.js";
 import { generateDemoArchiveState } from "./sample-archive.js";
 import { parseAndConvertYouTubeTakeout } from "./ytmusic-importer.js?v=20261213k";
-import { parseAndConvertSpotifyExport, parseAndConvertAppleMusicCsv, parseAndConvertAppleMusicFolder } from "./streaming-importers.js?v=20261213v";
+import { parseAndConvertSpotifyExport, parseAndConvertAppleMusicCsv, parseAndConvertAppleMusicFolder } from "./streaming-importers.js?v=20261213w";
 import { formatMonthLabel, formatMonthFull, formatMonthCompact, formatDateFull, formatHour12, formatNumber, pluralize, setTimeFormatPreference } from "./formatters.js";
 import { settingsManager, ACCENT_PRESETS } from "./settings.js?v=20261213n";
 
@@ -6237,13 +6237,15 @@ class BitChordPulseApp {
       ytmConfirmBtn.disabled = true;
       ytmConfirmBtn.textContent = "Merging into IndexedDB…";
       try {
-        PulseAnalytics.clearFilterCache();
-        const diff = await pulseDB.syncExternalMusicImport(activeImportResult);
+        PulseAnalytics._filterCache?.clear();
+        const diff = activeImportResult.bitchordBackup
+          ? await pulseDB.syncBackup(activeImportResult.bitchordBackup, activeImportResult.sourceFileName)
+          : await pulseDB.syncExternalMusicImport(activeImportResult);
         closeYtmModal();
         await this.loadDatabase();
         this.triggerSyncCelebration(diff);
         if (gdriveSync.isConfigured() && gdriveSync.hasValidToken() && this.masterState) {
-          gdriveSync.pushMasterCopy(this.masterState).catch(() => {});
+          pulseDB.exportMasterBackup().then(raw => gdriveSync.pushMasterCopy(JSON.parse(raw))).catch(() => {});
         }
       } catch (err) {
         ytmConfirmBtn.disabled = false;

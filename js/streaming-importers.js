@@ -361,12 +361,99 @@ export async function parseAndConvertAppleMusicCsv(fileOrText, options = {}, onP
 }
 
 // ============================================================================
-// FULL APPLE MUSIC PRIVACY FOLDER IMPORTER
-// Reads the entire unzipped Apple Music Activity / Apple_Media_Services folder:
-//   - Apple Music Play Activity.csv (exact timestamps, UTC offset, ms, skips)
-//   - Apple Music - Play History Daily Tracks.csv (fills any uncovered dates)
-//   - Apple Music Library Tracks.json / CSV (enriches genres, albums, years)
+// FULL APPLE MUSIC ACTIVITY FOLDER -> EXACT BITCHORD BACKUP CONVERTER
+// Follows exact 4-file pipeline:
+//   1. Apple Music Library Tracks.json (priority 1 metadata by Track Identifier)
+//   2. Apple Music Play Activity.csv (streamed line-by-line -> songToAlbum map)
+//   3. Apple Music - Track Play History.csv (last-played timestamp lookup)
+//   4. Apple Music - Play History Daily Tracks.csv (PRIMARY pre-aggregated source)
+// Outputs exact BitChord backup schema (bitchordBackup) with parity:
+//   sum(hours) === sum(days) === sum(tracks.ms) === sum(artists.ms)
 // ============================================================================
+
+function parseCsvLine(line) {
+  const cols = [];
+  let field = "";
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (line[i + 1] === '"') { field += '"'; i++; }
+        else inQuotes = false;
+      } else {
+        field += ch;
+      }
+    } else {
+      if (ch === '"') inQuotes = true;
+      else if (ch === ",") { cols.push(field); field = ""; }
+      else if (ch !== "\r") field += ch;
+    }
+  }
+  cols.push(field);
+  return cols;
+}
+
+async function streamFileLines(file, onLine) {
+  if (typeof file?.stream === "function" && typeof TextDecoder !== "undefined") {
+    const reader = file.stream().getReader();
+    const decoder = new TextDecoder("utf-8");
+    let carry = "";
+    let first = true;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      let chunk = decoder.decode(value, { stream: true });
+      if (first && chunk.charCodeAt(0) === 0xFEFF) chunk = chunk.slice(1);
+      first = false;
+      const lines = (carry + chunk).split("\n");
+      carry = lines.pop() || "";
+      for (const ln of lines) onLine(ln);
+    }
+    carry += decoder.decode();
+    if (carry.length > 0) onLine(carry);
+    return;
+  }
+  let text = await file.text();
+  if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+  for (const ln of text.split("\n")) onLine(ln);
+}
+
+function getPrimaryArtist(rawArtist) {
+  const s = String(rawArtist || "").trim();
+  if (!s) return "Unknown Artist";
+  const first = s.split(",")[0].trim();
+  return first || s;
+}
+
+async function tryReadLibraryTracksJson(file) {
+  const lower = String(file?.name || "").toLowerCase();
+  if (lower.endsWith(".json")) {
+    return JSON.parse(await file.text());
+  }
+  // Minimal browser ZIP extraction for single-entry Apple Music Library Tracks.json.zip
+  if (lower.endsWith(".zip") && typeof file.arrayBuffer === "function") {
+    const buf = new Uint8Array(await file.arrayBuffer());
+    const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    if (dv.byteLength < 30 || dv.getUint32(0, true) !== 0x04034b50) return null;
+    const method = dv.getUint16(8, true);
+    const compSize = dv.getUint32(18, true);
+    const nameLen = dv.getUint16(26, true);
+    const extraLen = dv.getUint16(28, true);
+    const dataStart = 30 + nameLen + extraLen;
+    const slice = buf.subarray(dataStart, dataStart + compSize);
+    if (method === 0) {
+      return JSON.parse(new TextDecoder("utf-8").decode(slice));
+    }
+    if (method === 8 && typeof DecompressionStream !== "undefined") {
+      const ds = new DecompressionStream("deflate-raw");
+      const stream = new Blob([slice]).stream().pipeThrough(ds);
+      const out = await new Response(stream).text();
+      return JSON.parse(out);
+    }
+  }
+  return null;
+}
 
 export async function parseAndConvertAppleMusicFolder(filesInput, options = {}, onProgress = null) {
   const fileArr = Array.from(filesInput || []).filter(Boolean);
@@ -375,127 +462,363 @@ export async function parseAndConvertAppleMusicFolder(filesInput, options = {}, 
   }
 
   const getPath = (f) => String(f.webkitRelativePath || f.name || "").toLowerCase();
-  const nonZip = fileArr.filter(f => !getPath(f).endsWith(".zip"));
-  if (nonZip.length === 0) {
-    throw new Error("Please unzip Apple_Media_Services.zip first and select the extracted Apple Music folder.");
-  }
+  const report = (pct, label) => {
+    if (typeof onProgress === "function") onProgress({ pct: Math.max(0, Math.min(100, Math.round(pct))), label });
+  };
 
-  // Classify relevant files inside the Apple Music export folder
-  const libraryJsonFiles = nonZip.filter(f => getPath(f).includes("library") && getPath(f).endsWith(".json"));
-  const playActivityFiles = nonZip.filter(f => {
+  // Match the 4 Apple Music source files
+  const libraryFiles = fileArr.filter(f => {
+    const p = getPath(f);
+    return p.includes("library tracks") && (p.endsWith(".json") || p.endsWith(".json.zip"));
+  });
+  const playActivityFile = fileArr.find(f => {
     const p = getPath(f);
     return p.endsWith(".csv") && (p.includes("play activity") || p.includes("play_activity"));
-  });
-  const dailyHistoryFiles = nonZip.filter(f => {
+  }) || null;
+  const trackHistoryFile = fileArr.find(f => {
     const p = getPath(f);
-    return p.endsWith(".csv") && !playActivityFiles.includes(f) && (p.includes("daily tracks") || p.includes("play history") || p.includes("recently played"));
-  });
-  const fallbackCsvs = (!playActivityFiles.length && !dailyHistoryFiles.length)
-    ? nonZip.filter(f => getPath(f).endsWith(".csv"))
-    : [];
+    return p.endsWith(".csv") && p.includes("track play history");
+  }) || null;
+  const dailyTracksFile = fileArr.find(f => {
+    const p = getPath(f);
+    return p.endsWith(".csv") && (p.includes("play history daily tracks") || p.includes("daily tracks"));
+  }) || null;
 
-  if (!playActivityFiles.length && !dailyHistoryFiles.length && !fallbackCsvs.length && !libraryJsonFiles.length) {
-    throw new Error("No Apple Music play history files found in this folder. Select the extracted 'Apple Music Activity' or 'Apple_Media_Services' folder.");
+  if (!dailyTracksFile) {
+    throw new Error("Could not find 'Apple Music - Play History Daily Tracks.csv' in the selected folder. Please select the extracted 'Apple Music Activity' folder.");
   }
 
-  // 1. Build enrichment map from Apple Music Library Tracks.json (genre, album, release year)
-  const metaMap = new Map();
-  for (const jf of libraryJsonFiles) {
+  // 1. Priority-1 metadata map from Apple Music Library Tracks.json(.zip)
+  report(5, "Indexing Library Tracks metadata…");
+  const libById = new Map();
+  for (const lf of libraryFiles) {
     try {
-      const parsed = JSON.parse(await jf.text());
+      const parsed = await tryReadLibraryTracksJson(lf);
       const items = Array.isArray(parsed) ? parsed : (parsed?.tracks || parsed?.items || []);
       for (const item of items) {
-        const title = String(item?.Title || item?.title || item?.["Song Name"] || "").trim();
-        const artist = String(item?.Artist || item?.artist || item?.["Artist Name"] || "").trim();
+        const title = String(item?.Title || item?.title || "").trim();
         if (!title) continue;
-        const tok = smartTokenizeArtists(artist || "Unknown Artist");
-        const cKey = getCanonicalSongKey(title, tok.primaryArtist);
-        metaMap.set(cKey, {
-          album: String(item?.Album || item?.album || "").trim(),
-          genre: String(item?.Genre || item?.genre || "").trim(),
-          releaseYear: Number(item?.Year || item?.year || item?.["Release Year"]) || null
-        });
+        const artist = String(item?.Artist || item?.artist || "").trim();
+        const album = String(item?.Album || item?.album || "").trim() || null;
+        const albumArtist = String(item?.["Album Artist"] || item?.albumArtist || "").trim() || null;
+        const meta = { title, artist, album, albumArtist };
+        const id1 = item?.["Apple Music Track Identifier"];
+        const id2 = item?.["Track Identifier"];
+        if (id1 !== undefined && id1 !== null && String(id1).trim() !== "") libById.set(String(id1).trim(), meta);
+        if (id2 !== undefined && id2 !== null && String(id2).trim() !== "") libById.set(String(id2).trim(), meta);
       }
-    } catch (_) { /* skip unreadable metadata JSON gracefully */ }
+    } catch (_) { /* continue gracefully if zip cannot be decoded */ }
   }
 
-  // 2. Parse primary Play Activity CSVs first (highest fidelity with timestamps & UTC offsets)
-  const mergedEvents = [];
-  const coveredDates = new Set();
-  const seenEventIds = new Set();
-  let totalRaw = 0;
-  let processedFiles = 0;
-  const allTargets = [...playActivityFiles, ...dailyHistoryFiles, ...fallbackCsvs];
-  const totalTargets = Math.max(1, allTargets.length);
+  // 2. Priority-2 album fallback map by streaming Apple Music Play Activity.csv
+  const songToAlbum = new Map();
+  if (playActivityFile) {
+    report(18, "Scanning Play Activity for album metadata…");
+    let headerParsed = false;
+    let iSong = -1, iAlbum = -1;
+    await streamFileLines(playActivityFile, (rawLine) => {
+      if (!rawLine || !rawLine.trim()) return;
+      const cols = parseCsvLine(rawLine);
+      if (!headerParsed) {
+        const headers = cols.map(h => h.trim().toLowerCase());
+        iSong = headers.indexOf("song name");
+        if (iSong === -1) iSong = headers.indexOf("content name");
+        iAlbum = headers.indexOf("album name");
+        if (iAlbum === -1) iAlbum = headers.indexOf("container description");
+        headerParsed = true;
+        return;
+      }
+      if (iSong === -1 || iAlbum === -1) return;
+      const sName = String(cols[iSong] || "").trim().toLowerCase();
+      const aName = String(cols[iAlbum] || "").trim();
+      if (sName && aName && !songToAlbum.has(sName)) {
+        songToAlbum.set(sName, aName);
+      }
+    });
+  }
 
-  const ingestFile = async (file, isSecondary) => {
-    try {
-      const res = await parseAndConvertAppleMusicCsv(file, { fileName: file.name }, (prog) => {
-        if (typeof onProgress === "function") {
-          const base = (processedFiles / totalTargets) * 100;
-          const span = (1 / totalTargets) * (prog?.pct || 0);
-          onProgress({ pct: Math.min(99, Math.round(base + span)), processed: processedFiles + 1, total: totalTargets });
-        }
+  // 3. Last-played timestamp lookup from Apple Music - Track Play History.csv
+  const lastPlayedMap = new Map();
+  if (trackHistoryFile) {
+    report(42, "Reading Track Play History timestamps…");
+    let headerParsed = false;
+    let iTrackName = -1, iLastDate = -1;
+    await streamFileLines(trackHistoryFile, (rawLine) => {
+      if (!rawLine || !rawLine.trim()) return;
+      const cols = parseCsvLine(rawLine);
+      if (!headerParsed) {
+        const headers = cols.map(h => h.trim().toLowerCase());
+        iTrackName = headers.indexOf("track name");
+        if (iTrackName === -1) iTrackName = headers.indexOf("track description");
+        iLastDate = headers.indexOf("last played date");
+        headerParsed = true;
+        return;
+      }
+      if (iTrackName === -1 || iLastDate === -1) return;
+      const key = String(cols[iTrackName] || "").trim().toLowerCase();
+      const ts = Date.parse(String(cols[iLastDate] || "").trim());
+      if (key && ts && !isNaN(ts)) {
+        const prev = lastPlayedMap.get(key) || 0;
+        if (ts > prev) lastPlayedMap.set(key, ts);
+      }
+    });
+  }
+
+  // 4. Primary source: Apple Music - Play History Daily Tracks.csv
+  report(55, "Converting Play History Daily Tracks…");
+  const monthsMap = new Map();
+  const ensureMonth = (ym) => {
+    if (!monthsMap.has(ym)) {
+      monthsMap.set(ym, {
+        version: 1,
+        month: ym,
+        tracksMap: new Map(),
+        artistsMap: new Map(),
+        albumsMap: new Map(),
+        hours: new Array(24).fill(0),
+        days: {},
+        trackDays: {},
+        artistDays: {},
+        albumDays: {}
       });
-      totalRaw += res.totalRaw || 0;
-      for (const ev of res.events || []) {
-        if (isSecondary && ev.dateStr && coveredDates.has(ev.dateStr)) continue;
-        if (seenEventIds.has(ev.ytmEventId)) continue;
-        seenEventIds.add(ev.ytmEventId);
+    }
+    return monthsMap.get(ym);
+  };
 
-        const meta = metaMap.get(ev.canonicalKey);
-        if (meta) {
-          if ((!ev.album || ev.album === "Apple Music") && meta.album) ev.album = meta.album;
-          if (!ev.genre && meta.genre) ev.genre = meta.genre;
-          if (!ev.releaseYear && meta.releaseYear) ev.releaseYear = meta.releaseYear;
-        }
-        if (!isSecondary && ev.dateStr) coveredDates.add(ev.dateStr);
-        mergedEvents.push(ev);
+  let headerParsed = false;
+  let iTrackId = -1, iDate = -1, iHours = -1, iDurMs = -1, iPlayCount = -1, iDesc = -1;
+  let totalRaw = 0, skippedRows = 0, validPlaysCount = 0;
+  let minMonth = "9999-99", maxMonth = "0000-00";
+  const uniqueTracksPreview = new Map();
+
+  const resolveArtistAndTitle = (desc) => {
+    const raw = String(desc || "").trim();
+    const parts = raw.split(" - ");
+    if (parts.length < 2) {
+      return { artist: "Unknown Artist", title: raw };
+    }
+    if (parts.length === 2) {
+      return { artist: parts[0].trim() || "Unknown Artist", title: parts[1].trim() || raw };
+    }
+    // Multiple " - ": pick the split whose title exists in songToAlbum
+    for (let s = 1; s < parts.length; s++) {
+      const candArtist = parts.slice(0, s).join(" - ").trim();
+      const candTitle = parts.slice(s).join(" - ").trim();
+      if (candTitle && songToAlbum.has(candTitle.toLowerCase())) {
+        return { artist: candArtist || "Unknown Artist", title: candTitle };
       }
-    } catch (_) { /* skip unrelated CSVs inside the folder */ }
-    processedFiles++;
+    }
+    return { artist: parts[0].trim() || "Unknown Artist", title: parts.slice(1).join(" - ").trim() || raw };
   };
 
-  for (const f of playActivityFiles) await ingestFile(f, false);
-  for (const f of dailyHistoryFiles) await ingestFile(f, true);
-  for (const f of fallbackCsvs) await ingestFile(f, false);
-
-  if (typeof onProgress === "function") {
-    onProgress({ pct: 100, processed: totalTargets, total: totalTargets });
-  }
-
-  if (mergedEvents.length === 0) {
-    throw new Error("Could not extract any valid Apple Music plays from the selected folder. Make sure it contains 'Apple Music Play Activity.csv' or 'Play History Daily Tracks.csv'.");
-  }
-
-  const uniqueMap = new Map();
-  let minTs = Infinity, maxTs = 0, validPlaysCount = 0;
-  for (const ev of mergedEvents) {
-    const p = Math.max(1, Number(ev.playCount) || 1);
-    validPlaysCount += p;
-    if (ev.tsMs < minTs) minTs = ev.tsMs;
-    if (ev.tsMs > maxTs) maxTs = ev.tsMs;
-    const prev = uniqueMap.get(ev.canonicalKey) || { title: ev.title, artist: ev.artist, plays: 0, ms: 0 };
-    prev.plays += p;
-    prev.ms += ev.durationMs || 0;
-    uniqueMap.set(ev.canonicalKey, prev);
-  }
-
-  const fmtMonth = (ts) => {
-    const d = new Date(ts);
-    return `${MONTHS_SHORT[d.getMonth()]} ${d.getFullYear()}`;
+  const addDayEntry = (obj, dateStr, ms, plays) => {
+    if (!obj[dateStr]) obj[dateStr] = { ms: 0, plays: 0 };
+    obj[dateStr].ms += ms;
+    obj[dateStr].plays += plays;
   };
-  const usedCount = playActivityFiles.length + dailyHistoryFiles.length + fallbackCsvs.length + libraryJsonFiles.length;
+
+  await streamFileLines(dailyTracksFile, (rawLine) => {
+    if (!rawLine || !rawLine.trim()) return;
+    const cols = parseCsvLine(rawLine);
+    if (!headerParsed) {
+      const headers = cols.map(h => h.trim().toLowerCase());
+      iTrackId = headers.indexOf("track identifier");
+      iDate = headers.indexOf("date played");
+      iHours = headers.indexOf("hours");
+      iDurMs = headers.indexOf("play duration milliseconds");
+      iPlayCount = headers.indexOf("play count");
+      iDesc = headers.indexOf("track description");
+      headerParsed = true;
+      return;
+    }
+
+    totalRaw++;
+    const rawDur = iDurMs !== -1 ? (Number(cols[iDurMs]) || 0) : 0;
+    const rawPlays = iPlayCount !== -1 ? (Number(cols[iPlayCount]) || 0) : 0;
+    if (rawDur <= 0 && rawPlays <= 0) { skippedRows++; return; }
+
+    const rawDate = iDate !== -1 ? String(cols[iDate] || "").trim().replace(/-/g, "") : "";
+    if (!/^\d{8}$/.test(rawDate)) { skippedRows++; return; }
+
+    const yyyy = rawDate.slice(0, 4);
+    const mm = rawDate.slice(4, 6);
+    const dd = rawDate.slice(6, 8);
+    const mNum = parseInt(mm, 10);
+    const dNum = parseInt(dd, 10);
+    if (mNum < 1 || mNum > 12 || dNum < 1 || dNum > 31) { skippedRows++; return; }
+
+    const rawTrackId = iTrackId !== -1 ? String(cols[iTrackId] || "").trim() : "";
+    const libMatch = rawTrackId ? libById.get(rawTrackId) : null;
+    const desc = iDesc !== -1 ? String(cols[iDesc] || "").trim() : "";
+    if ((!desc || desc.toUpperCase() === "N/A") && !libMatch) { skippedRows++; return; }
+
+    let title, artist, album = null, albumArtist = null;
+    if (libMatch) {
+      title = libMatch.title;
+      artist = libMatch.artist || "Unknown Artist";
+      album = libMatch.album || null;
+      albumArtist = libMatch.albumArtist || null;
+    } else {
+      const split = resolveArtistAndTitle(desc);
+      artist = split.artist;
+      title = split.title;
+    }
+    if (!album && title) {
+      album = songToAlbum.get(title.toLowerCase()) || null;
+    }
+    if (!title) { skippedRows++; return; }
+
+    const hourRaw = iHours !== -1 ? parseInt(cols[iHours], 10) : 0;
+    const hour = isNaN(hourRaw) ? 0 : Math.max(0, Math.min(23, hourRaw));
+    const ms = Math.max(0, Math.round(rawDur));
+    const plays = Math.max(0, Math.round(rawPlays));
+
+    const ym = `${yyyy}-${mm}`;
+    const dateStr = `${yyyy}-${mm}-${dd}`;
+    const dayKey = String(dNum);
+    if (ym < minMonth) minMonth = ym;
+    if (ym > maxMonth) maxMonth = ym;
+
+    const approxTs = Date.UTC(parseInt(yyyy, 10), mNum - 1, dNum, hour, 0, 0);
+    const monthEndTs = Date.UTC(parseInt(yyyy, 10), mNum, 0, 23, 59, 59, 999);
+    const histKey = desc ? desc.toLowerCase() : `${artist} - ${title}`.toLowerCase();
+    const histLast = lastPlayedMap.get(histKey) || 0;
+    const last = (histLast > 0 && histLast <= monthEndTs) ? Math.max(histLast, approxTs) : approxTs;
+
+    const trackId = (rawTrackId && /^\d+$/.test(rawTrackId))
+      ? `am_${rawTrackId}`
+      : `${artist.toLowerCase()}\u001f${title.toLowerCase()}`;
+
+    const primaryArtist = getPrimaryArtist(artist);
+    const artistKey = primaryArtist.toLowerCase();
+
+    const mObj = ensureMonth(ym);
+    mObj.hours[hour] += ms;
+    mObj.days[dayKey] = (mObj.days[dayKey] || 0) + ms;
+    addDayEntry(mObj.trackDays, dateStr, ms, plays);
+    addDayEntry(mObj.artistDays, dateStr, ms, plays);
+
+    // Track entry
+    let tRec = mObj.tracksMap.get(trackId);
+    if (!tRec) {
+      tRec = {
+        id: trackId,
+        title,
+        artist,
+        album,
+        albumId: null,
+        artistId: null,
+        art: null,
+        ms: 0,
+        plays: 0,
+        last: 0,
+        days: {}
+      };
+      mObj.tracksMap.set(trackId, tRec);
+    }
+    tRec.ms += ms;
+    tRec.plays += plays;
+    if (last > tRec.last) tRec.last = last;
+    if (!tRec.album && album) tRec.album = album;
+    addDayEntry(tRec.days, dateStr, ms, plays);
+
+    // Artist entry (single primary artist -> exact parity with days/hours/tracks)
+    let aRec = mObj.artistsMap.get(artistKey);
+    if (!aRec) {
+      aRec = {
+        name: primaryArtist,
+        sub: null,
+        art: null,
+        id: null,
+        ms: 0,
+        plays: 0,
+        key: artistKey,
+        days: {}
+      };
+      mObj.artistsMap.set(artistKey, aRec);
+    }
+    aRec.ms += ms;
+    aRec.plays += plays;
+    addDayEntry(aRec.days, dateStr, ms, plays);
+
+    // Album entry (only when album is known)
+    if (album) {
+      const sub = albumArtist || primaryArtist;
+      const albKey = `${album.toLowerCase()}\u001f${sub.toLowerCase()}`;
+      let albRec = mObj.albumsMap.get(albKey);
+      if (!albRec) {
+        albRec = {
+          name: album,
+          sub,
+          art: null,
+          id: null,
+          ms: 0,
+          plays: 0,
+          key: albKey,
+          days: {}
+        };
+        mObj.albumsMap.set(albKey, albRec);
+      }
+      albRec.ms += ms;
+      albRec.plays += plays;
+      addDayEntry(albRec.days, dateStr, ms, plays);
+      addDayEntry(mObj.albumDays, dateStr, ms, plays);
+    }
+
+    validPlaysCount += plays;
+    const prevPrev = uniqueTracksPreview.get(trackId) || { title, artist: primaryArtist, plays: 0, ms: 0 };
+    prevPrev.plays += plays;
+    prevPrev.ms += ms;
+    uniqueTracksPreview.set(trackId, prevPrev);
+  });
+
+  if (monthsMap.size === 0) {
+    throw new Error("No valid rows found in 'Apple Music - Play History Daily Tracks.csv'.");
+  }
+
+  const sortDesc = (a, b) => (b.ms - a.ms) || (b.plays - a.plays);
+  const listening = Array.from(monthsMap.values())
+    .sort((a, b) => a.month.localeCompare(b.month))
+    .map(m => ({
+      version: 1,
+      month: m.month,
+      tracks: Array.from(m.tracksMap.values()).sort(sortDesc),
+      artists: Array.from(m.artistsMap.values()).sort(sortDesc),
+      albums: Array.from(m.albumsMap.values()).sort(sortDesc),
+      hours: m.hours,
+      days: m.days,
+      trackDays: m.trackDays,
+      artistDays: m.artistDays,
+      albumDays: m.albumDays
+    }));
+
+  const bitchordBackup = {
+    app: "bitchord",
+    version: 1,
+    versionName: "1.9.1",
+    exportedAt: new Date().toISOString(),
+    settings: {},
+    listening
+  };
+
+  report(100, "Conversion complete");
+
+  const fmtYM = (ym) => {
+    const [yy, mm] = ym.split("-");
+    return `${MONTHS_SHORT[parseInt(mm, 10) - 1] || mm} ${yy}`;
+  };
+  const usedFiles = [dailyTracksFile, playActivityFile, trackHistoryFile, ...libraryFiles].filter(Boolean).length;
 
   return {
     source: "Apple Music",
-    sourceFileName: `Apple Music Folder (${usedCount} file${usedCount === 1 ? "" : "s"})`,
+    sourceFileName: `bitchord-apple-music-import.json (${usedFiles} files)`,
     totalRaw,
-    filteredOutCount: Math.max(0, totalRaw - mergedEvents.length),
+    filteredOutCount: skippedRows,
     validPlaysCount,
-    uniqueSongsCount: uniqueMap.size,
-    dateRangeLabel: `${fmtMonth(minTs)} – ${fmtMonth(maxTs)}`,
-    topPreviewTracks: Array.from(uniqueMap.values()).sort((a, b) => b.plays - a.plays || b.ms - a.ms).slice(0, 3),
-    events: mergedEvents
+    uniqueSongsCount: uniqueTracksPreview.size,
+    dateRangeLabel: `${fmtYM(minMonth)} – ${fmtYM(maxMonth)}`,
+    topPreviewTracks: Array.from(uniqueTracksPreview.values()).sort(sortDesc).slice(0, 3),
+    events: [],
+    bitchordBackup
   };
 }
