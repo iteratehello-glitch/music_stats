@@ -2,7 +2,7 @@
  * MuStats - Offline PWA Service Worker
  */
 
-const CACHE_NAME = "mustats-v15";
+const CACHE_NAME = "mustats-v46";
 const ASSETS_TO_CACHE = [
   "./",
   "./index.html",
@@ -17,7 +17,13 @@ const ASSETS_TO_CACHE = [
   "./js/sanitizer.js",
   "./js/wrapped.js",
   "./js/icons.js",
+  "./js/gdrive-sync.js",
+  "./js/narrative-engine.js",
+  "./js/sample-archive.js",
   "./js/formatters.js",
+  "./js/settings.js",
+  "./js/ytmusic-importer.js",
+  "./js/streaming-importers.js",
   "./js/replay-video.js",
   "./icons/icon.svg",
   "./icons/icon-192.png",
