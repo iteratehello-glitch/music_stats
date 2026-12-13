@@ -116,7 +116,8 @@ class ArtEngine {
 
     // Rule B: Broken Android file:/// URI or null
     // Use 16:9 mqdefault.jpg (no black letterbox bars, fast 320x180) as immediate fallback
-    const ytFallback = trackId ? `https://i.ytimg.com/vi/${trackId}/mqdefault.jpg` : this.fallbackSvgUri;
+    const ytId = track.ytVideoId || (/^[a-zA-Z0-9_-]{11}$/.test(String(trackId || "")) ? trackId : "");
+    const ytFallback = ytId ? `https://i.ytimg.com/vi/${ytId}/mqdefault.jpg` : this.fallbackSvgUri;
 
     // Queue for iTunes enrichment in background (even if onEnriched is null, DOM attributes will update!)
     if (trackId && !this.failedTrackSearches.has(trackId)) {

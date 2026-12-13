@@ -12,9 +12,14 @@ import { pulseDB } from "./db.js";
 import { PulseAnalytics } from "./analytics.js";
 import { artEngine } from "./art-engine.js";
 import { pulsePlayer } from "./player.js";
-import { replayVideo } from "./replay-video.js";
+import { replayVideo } from "./replay-video.js?v=20261213o";
 import { icon } from "./icons.js";
-import { formatMonthLabel, formatMonthFull, formatMonthCompact, formatDateFull, formatHour12, formatNumber, pluralize } from "./formatters.js";
+import { gdriveSync } from "./gdrive-sync.js";
+import { generateDemoArchiveState } from "./sample-archive.js";
+import { parseAndConvertYouTubeTakeout } from "./ytmusic-importer.js?v=20261213k";
+import { parseAndConvertSpotifyExport, parseAndConvertAppleMusicCsv } from "./streaming-importers.js?v=20261213m";
+import { formatMonthLabel, formatMonthFull, formatMonthCompact, formatDateFull, formatHour12, formatNumber, pluralize, setTimeFormatPreference } from "./formatters.js";
+import { settingsManager, ACCENT_PRESETS } from "./settings.js?v=20261213n";
 
 class BitChordPulseApp {
  constructor() {
@@ -40,17 +45,55 @@ class BitChordPulseApp {
     this.dailyWindowStart = 0;
     this.dayHourlyMode = "projected"; // 'projected' | 'exact'
 
-    this.monthMetric = "hours"; // 'hours' or 'plays'
+    const s = settingsManager.get();
+    this.monthMetric = s.data.rankBy === "plays" ? "plays" : "hours"; // 'hours' or 'plays'
     this.heatmapViewMode = "github"; // 'github' or 'month-cover'
 
     // Library Tab Reactive State
     this.activeLibraryTab = "all-songs"; // 'all-songs' | 'albums' | 'consistent' | 'skipped'
     this.librarySearchQuery = "";
-    this.librarySortBy = "hours-desc";
+    this.librarySortBy = s.data.rankBy === "plays" ? "plays-desc" : "hours-desc";
     this.libraryGenreFilter = "all";
 
     this.charts = {};
     this.constellationAnimId = null;
+ }
+
+ getThemePalette() {
+    return settingsManager.getThemePalette();
+ }
+
+ isPlaysRanked() {
+    return settingsManager.get().data.rankBy === "plays";
+ }
+
+ syncAnalyticsPreferences() {
+    const s = settingsManager.get();
+    settingsManager.applyToDOM();
+    setTimeFormatPreference(s.data.timeFormat);
+    PulseAnalytics.setPreferences({
+      rankBy: s.data.rankBy,
+      creditMode: s.data.creditMode,
+      mergeDuplicates: Boolean(s.data.mergeDuplicates),
+      excludePartials: Boolean(s.data.excludePartials)
+    });
+ }
+
+ syncProfileUI() {
+    const p = settingsManager.get().profile || {};
+    const cleanName = (p.name || "").trim();
+    const initial = cleanName ? cleanName.slice(0, 1).toUpperCase() : "M";
+    const avatarEl = document.getElementById("sidebar-profile-avatar");
+    const nameEl = document.getElementById("sidebar-profile-name");
+    const subEl = document.getElementById("sidebar-profile-sub");
+    if (avatarEl) avatarEl.textContent = initial;
+    if (nameEl) nameEl.textContent = cleanName || "Settings";
+    if (subEl) {
+      const parts = [];
+      if (p.age) parts.push(`Age ${p.age}`);
+      if (p.favoriteGenre) parts.push(p.favoriteGenre);
+      subEl.textContent = parts.length > 0 ? parts.join(" · ") : "Profile · Theme · Data";
+    }
  }
 
  artImgAttrs(trackId) {
@@ -63,8 +106,14 @@ class BitChordPulseApp {
     return `data-artist-portrait="${safeName}" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="if(!this.dataset.fb){this.dataset.fb='1';this.src=window.__mustatsFallbackArt||'';}"`;
  }
 
- async init() {
-    this.attachEventListeners();
+  async init() {
+    this.syncAnalyticsPreferences();
+    this.syncProfileUI();
+    try {
+      this.attachEventListeners();
+    } catch (err) {
+      console.error("attachEventListeners error:", err);
+    }
 
     // User requested full database wipe: show empty state until user updates/uploads backup
     const USER_CLEARED_FLAG = "mustats_user_cleared_empty_v3";
@@ -82,16 +131,22 @@ class BitChordPulseApp {
     }
 
     await this.loadDatabase();
- }
+  }
 
- /**
-   * Load data from IndexedDB
-   */
- async loadDatabase() {
+  /**
+    * Load data from IndexedDB
+    */
+  async loadDatabase() {
+    const wmSafety = setTimeout(() => {
+      const wmEl = document.getElementById("sidebar-watermark-text");
+      if (wmEl && wmEl.textContent.includes("Checking")) wmEl.textContent = "No Backup Yet";
+    }, 2500);
     try {
       this.masterState = await pulseDB.getMasterState();
+      clearTimeout(wmSafety);
 
-      if (!this.masterState.tracks || this.masterState.tracks.length === 0) {
+      if (!this.masterState || !this.masterState.tracks || this.masterState.tracks.length === 0) {
+        this.renderHeaderAndStatus();
         this.renderEmptyState(true);
       } else {
         this.renderEmptyState(false);
@@ -99,10 +154,12 @@ class BitChordPulseApp {
         this.renderApplication();
       }
     } catch (err) {
+      clearTimeout(wmSafety);
       console.error("Failed to load IndexedDB state:", err);
+      this.renderHeaderAndStatus();
       this.showToast("Database Error", err.message, "error");
     }
- }
+  }
 
  extractDatesAndMonths() {
     const monthSet = new Set();
@@ -250,9 +307,45 @@ class BitChordPulseApp {
     this.renderTabDnaRig(filteredGlobal);
  }
 
- renderHeaderAndStatus() {
-    const watermarkText = this.masterState.watermark
-      ? new Date(this.masterState.watermark).toLocaleDateString(undefined, {
+  applyArtworkAmbientTint(url, heroEl, chipEl = null) {
+    if (!url || !heroEl) return;
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.referrerPolicy = "no-referrer";
+    img.onload = () => {
+      try {
+        const c = document.createElement("canvas");
+        c.width = 24;
+        c.height = 24;
+        const ctx = c.getContext("2d");
+        ctx.drawImage(img, 0, 0, 24, 24);
+        const px = ctx.getImageData(0, 0, 24, 24).data;
+        const samples = [];
+        for (let i = 0; i < px.length; i += 32) {
+          const r = px[i], g = px[i + 1], b = px[i + 2];
+          const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+          if (lum > 32 && lum < 220) samples.push([r, g, b]);
+        }
+        if (samples.length < 2) return;
+        const [r1, g1, b1] = samples[0];
+        const [r2, g2, b2] = samples[Math.floor(samples.length / 2)];
+        const tailBg = this.getThemePalette().isLight ? "rgba(255,255,255,0.86)" : "rgba(16,16,22,0.74)";
+        heroEl.style.background = `linear-gradient(108deg, rgba(${r1},${g1},${b1},0.46) 0%, rgba(${r2},${g2},${b2},0.22) 48%, ${tailBg} 100%)`;
+        heroEl.style.borderColor = `rgba(${r1},${g1},${b1},0.34)`;
+        heroEl.style.boxShadow = `0 20px 48px rgba(0,0,0,0.42), inset 0 1px 0 rgba(255,255,255,0.12), 0 0 60px rgba(${r1},${g1},${b1},0.16)`;
+        if (chipEl) {
+          chipEl.style.background = `rgba(${r1},${g1},${b1},0.24)`;
+          chipEl.style.borderColor = `rgba(${r1},${g1},${b1},0.48)`;
+        }
+      } catch (_) {}
+    };
+    img.src = url;
+  }
+
+  renderHeaderAndStatus() {
+    const wm = this.masterState?.watermark;
+    const watermarkText = wm
+      ? new Date(wm).toLocaleDateString(undefined, {
           month: "short",
           day: "numeric",
           hour: "2-digit",
@@ -263,8 +356,8 @@ class BitChordPulseApp {
     const sidebarWm = document.getElementById("sidebar-watermark-text");
     const headerSynced = document.getElementById("header-synced-pill");
 
-    if (sidebarWm) sidebarWm.textContent = `Synced: ${watermarkText}`;
-    if (headerSynced) headerSynced.textContent = `Synced: ${watermarkText}`;
+    if (sidebarWm) sidebarWm.textContent = wm ? `Synced: ${watermarkText}` : "No Backup Yet";
+    if (headerSynced) headerSynced.textContent = wm ? `Synced: ${watermarkText}` : "No Backup Yet";
  }
 
  /**
@@ -294,12 +387,12 @@ class BitChordPulseApp {
     // 2. Manage Subnav Visibility & Strips
     const yearlySubnav = document.getElementById("subnav-yearly-bar");
     const monthlySubnav = document.getElementById("subnav-monthly-bar");
-    const weeklySubnav = document.getElementById("subnav-weekly-bar");
+    const customSubnav = document.getElementById("subnav-custom-bar");
     const dailySubnav = document.getElementById("subnav-daily-bar");
 
     yearlySubnav?.classList.toggle("hidden", mode !== "yearly");
     monthlySubnav?.classList.toggle("hidden", mode !== "monthly");
-    weeklySubnav?.classList.toggle("hidden", mode !== "weekly");
+    customSubnav?.classList.toggle("hidden", mode !== "custom");
     dailySubnav?.classList.toggle("hidden", mode !== "daily");
 
     // Hide master nav completely if currently on Time & Rhythm tab
@@ -328,6 +421,34 @@ class BitChordPulseApp {
       if (badge) {
         badge.textContent = `Monthly Focus • ${this.formatMonthName(this.selectedMonth)}`;
       }
+    } else if (mode === "custom") {
+      if (!this.customRangeStart || !this.customRangeEnd) {
+        const latest = this.availableDays[this.availableDays.length - 1] || new Date().toISOString().slice(0, 10);
+        const earliest = this.availableDays[0] || latest;
+        const dEnd = new Date(latest + "T00:00:00");
+        const dStart = new Date(dEnd);
+        dStart.setDate(dStart.getDate() - 29);
+        const startIso = dStart.toISOString().slice(0, 10);
+        this.customRangeStart = startIso < earliest ? earliest : startIso;
+        this.customRangeEnd = latest;
+      }
+      if (this.customRangeStart > this.customRangeEnd) {
+        const tmp = this.customRangeStart;
+        this.customRangeStart = this.customRangeEnd;
+        this.customRangeEnd = tmp;
+      }
+      this.currentTimeframe = `range:${this.customRangeStart}:${this.customRangeEnd}`;
+      const readoutEl = document.getElementById("custom-range-readout");
+      const spanDays = Math.max(1, Math.round((new Date(this.customRangeEnd + "T00:00:00") - new Date(this.customRangeStart + "T00:00:00")) / 86400000) + 1);
+      const formattedSpan = `${this.formatDateShort(this.customRangeStart)} – ${this.formatDateLong(this.customRangeEnd)} · ${pluralize(spanDays, "day")}`;
+      if (readoutEl) readoutEl.textContent = formattedSpan;
+      if (badge) badge.textContent = `Custom Range • ${formattedSpan}`;
+      if (!this._calViewYear) {
+        const dt = new Date(this.customRangeEnd + "T00:00:00");
+        this._calViewYear = dt.getFullYear();
+        this._calViewMonth = dt.getMonth();
+      }
+      this.renderCustomRangeCalendar();
     } else if (mode === "weekly") {
       this.currentTimeframe = this.selectedWeekKey || "all";
       if (badge && this.selectedWeekKey) {
@@ -365,13 +486,15 @@ class BitChordPulseApp {
     const weeklyPanel = document.getElementById("ln-view-weekly");
     const dailyPanel = document.getElementById("ln-view-daily");
 
-    allTimePanel?.classList.toggle("hidden", mode !== "all-time" && mode !== "yearly");
+    allTimePanel?.classList.toggle("hidden", mode !== "all-time" && mode !== "yearly" && mode !== "custom");
     monthlyPanel?.classList.toggle("hidden", mode !== "monthly");
     weeklyPanel?.classList.toggle("hidden", mode !== "weekly");
     dailyPanel?.classList.toggle("hidden", mode !== "daily");
 
-    if (mode === "all-time" || mode === "yearly") {
-      const filterKey = mode === "yearly" ? (this.selectedYear || "all") : "all";
+    if (mode === "all-time" || mode === "yearly" || mode === "custom") {
+      const filterKey = mode === "yearly"
+        ? (this.selectedYear || "all")
+        : (mode === "custom" ? this.currentTimeframe : "all");
       const filtered = PulseAnalytics.filterState(this.masterState, filterKey, false);
       this.renderListenNowAllTime(filtered);
     } else if (mode === "monthly") {
@@ -405,7 +528,7 @@ class BitChordPulseApp {
    */
  renderListenNowAllTime(filtered) {
     const kpis = PulseAnalytics.computeHeroKPIs(filtered);
-    const artists = PulseAnalytics.computeArtistLeaderboard(filtered, "primary");
+    const artists = PulseAnalytics.computeArtistLeaderboard(filtered, null);
     const songs = PulseAnalytics.computeSongsAndAlbums(filtered);
     const daily = PulseAnalytics.computeDailyActivity(filtered);
     const cultural = PulseAnalytics.computeCulturalWorldsAndGraph(filtered);
@@ -423,14 +546,20 @@ class BitChordPulseApp {
 
     if (anthemTitle) anthemTitle.textContent = topSong.title;
     if (anthemArtist) anthemArtist.textContent = topSong.artist;
-    if (anthemStats) anthemStats.textContent = `${(topSong.ms / 3600000).toFixed(1)} hrs • ${topSong.plays} plays`;
+    if (anthemStats) anthemStats.textContent = this.isPlaysRanked()
+      ? `${formatNumber(topSong.plays)} plays • ${(topSong.ms / 3600000).toFixed(1)} hrs`
+      : `${(topSong.ms / 3600000).toFixed(1)} hrs • ${formatNumber(topSong.plays)} plays`;
 
     if (anthemArt && topSong.id) {
+      const heroContainer = anthemArt.closest(".vinyl-hero-container");
       anthemArt.setAttribute("data-track-art", topSong.id);
       anthemArt.setAttribute("referrerpolicy", "no-referrer");
-      anthemArt.src = artEngine.getTrackArtworkUrl(topSong, this.masterState.artMap, hd => {
+      const artUrl = artEngine.getTrackArtworkUrl(topSong, this.masterState.artMap, hd => {
         anthemArt.src = hd;
+        this.applyArtworkAmbientTint(hd, heroContainer, anthemStats);
       }, { size: "hd" });
+      anthemArt.src = artUrl;
+      this.applyArtworkAmbientTint(artUrl, heroContainer, anthemStats);
     }
 
     if (playBtn && topSong.id) {
@@ -535,7 +664,7 @@ class BitChordPulseApp {
             <div class="podium-info">
               <span class="podium-rank-tag">#${idx + 1} ARTIST</span>
               <div class="podium-name">${a.name}</div>
-              <div class="podium-metric">${a.hours} hrs • ${a.plays} plays</div>
+              <div class="podium-metric">${this.isPlaysRanked() ? `${formatNumber(a.plays)} plays • ${a.hours} hrs` : `${a.hours} hrs • ${formatNumber(a.plays)} plays`}</div>
               <span class="podium-top-chip" title="${topTrackTitle}">▶ ${topTrackTitle}</span>
             </div>
           </div>
@@ -594,10 +723,20 @@ class BitChordPulseApp {
 
     if (this.charts.dailyTrend) this.charts.dailyTrend.destroy();
 
+    const pal = this.getThemePalette();
     const ctx = canvas.getContext("2d");
     const gradient = ctx.createLinearGradient(0, 0, 0, 260);
-    gradient.addColorStop(0, "rgba(250, 36, 60, 0.35)");
-    gradient.addColorStop(1, "rgba(250, 36, 60, 0.0)");
+    gradient.addColorStop(0, `rgba(${pal.accentRgb}, 0.35)`);
+    gradient.addColorStop(1, `rgba(${pal.accentRgb}, 0.0)`);
+    let lineStroke = pal.accent;
+    if (pal.isMulti) {
+      const mLine = ctx.createLinearGradient(0, 0, canvas.width || 600, 0);
+      mLine.addColorStop(0, "#FA243C");
+      mLine.addColorStop(0.33, "#F59E0B");
+      mLine.addColorStop(0.66, "#10B981");
+      mLine.addColorStop(1, "#6366F1");
+      lineStroke = mLine;
+    }
 
     const labels = dailyData.dailySeries.map(d => this.formatDateShort(d.date));
     const hours = dailyData.dailySeries.map(d => d.hours);
@@ -609,15 +748,15 @@ class BitChordPulseApp {
         datasets: [
           {
             data: hours,
-            borderColor: "#FA243C",
+            borderColor: lineStroke,
             backgroundColor: gradient,
             borderWidth: 2.5,
             tension: 0.36,
             fill: true,
             pointRadius: 3,
-            pointBackgroundColor: "#FA243C",
+            pointBackgroundColor: pal.accent,
             pointHoverRadius: 6,
-            pointHoverBackgroundColor: "#FFFFFF"
+            pointHoverBackgroundColor: pal.tooltipTitle
           }
         ]
       },
@@ -627,11 +766,11 @@ class BitChordPulseApp {
         plugins: {
           legend: { display: false },
           tooltip: {
-            backgroundColor: "#1c1c1e",
-            borderColor: "rgba(255, 255, 255, 0.15)",
+            backgroundColor: pal.tooltipBg,
+            borderColor: pal.tooltipBorder,
             borderWidth: 1,
-            titleColor: "#FFFFFF",
-            bodyColor: "#FFFFFF",
+            titleColor: pal.tooltipTitle,
+            bodyColor: pal.tooltipBody,
             cornerRadius: 10,
             displayColors: false,
             callbacks: {
@@ -643,15 +782,15 @@ class BitChordPulseApp {
           x: {
             grid: { display: false },
             ticks: {
-              color: "rgba(255, 255, 255, 0.35)",
+              color: pal.tickColor,
               font: { family: "Inter", size: 10 },
               maxTicksLimit: 12
             }
           },
           y: {
-            grid: { color: "rgba(255, 255, 255, 0.04)" },
+            grid: { color: pal.gridColor },
             ticks: {
-              color: "rgba(255, 255, 255, 0.35)",
+              color: pal.tickColor,
               font: { family: "Inter", size: 10 },
               callback: v => `${v}h`
             }
@@ -667,6 +806,7 @@ class BitChordPulseApp {
 
     if (this.charts.sonicRadar) this.charts.sonicRadar.destroy();
 
+    const pal = this.getThemePalette();
     const labels = culturalData.culturalDistribution.map(c => c.name.split(" ")[0]);
     const values = culturalData.culturalDistribution.map(c => c.percent);
 
@@ -677,13 +817,13 @@ class BitChordPulseApp {
         datasets: [
           {
             data: values,
-            backgroundColor: "rgba(250, 36, 60, 0.25)",
-            borderColor: "#FA243C",
+            backgroundColor: `rgba(${pal.accentRgb}, 0.25)`,
+            borderColor: pal.accent,
             borderWidth: 2,
-            pointBackgroundColor: "#FF5E7E",
-            pointBorderColor: "#FFFFFF",
-            pointHoverBackgroundColor: "#FFFFFF",
-            pointHoverBorderColor: "#FA243C",
+            pointBackgroundColor: pal.isMulti ? pal.multiPalette.slice(0, labels.length) : pal.accentRose,
+            pointBorderColor: pal.tooltipTitle,
+            pointHoverBackgroundColor: pal.tooltipTitle,
+            pointHoverBorderColor: pal.accent,
             pointRadius: 4
           }
         ]
@@ -694,8 +834,10 @@ class BitChordPulseApp {
         plugins: {
           legend: { display: false },
           tooltip: {
-            backgroundColor: "rgba(18, 18, 24, 0.94)",
-            borderColor: "rgba(255, 255, 255, 0.12)",
+            backgroundColor: pal.tooltipBg,
+            borderColor: pal.tooltipBorder,
+            titleColor: pal.tooltipTitle,
+            bodyColor: pal.tooltipBody,
             borderWidth: 1,
             callbacks: {
               label: ctx => ` ${ctx.label}: ${ctx.parsed.r}%`
@@ -704,10 +846,10 @@ class BitChordPulseApp {
         },
         scales: {
           r: {
-            grid: { color: "rgba(255, 255, 255, 0.06)" },
-            angleLines: { color: "rgba(255, 255, 255, 0.08)" },
+            grid: { color: pal.gridColor },
+            angleLines: { color: pal.gridColor },
             pointLabels: {
-              color: "rgba(255, 255, 255, 0.65)",
+              color: pal.labelColor,
               font: { family: "Inter", size: 11, weight: "500" }
             },
             ticks: {
@@ -819,8 +961,7 @@ class BitChordPulseApp {
  renderMonthlyStrip() {
     const strips = [
       document.getElementById("global-months-pill-strip"),
-      document.getElementById("ln-months-pill-strip"),
-      document.getElementById("months-pill-strip")
+      document.getElementById("ln-months-pill-strip")
     ].filter(Boolean);
 
     strips.forEach(strip => {
@@ -839,14 +980,12 @@ class BitChordPulseApp {
 
     const prevBtns = [
       document.getElementById("btn-global-month-prev"),
-      document.getElementById("btn-ln-month-prev"),
-      document.getElementById("btn-month-prev")
+      document.getElementById("btn-ln-month-prev")
     ].filter(Boolean);
 
     const nextBtns = [
       document.getElementById("btn-global-month-next"),
-      document.getElementById("btn-ln-month-next"),
-      document.getElementById("btn-month-next")
+      document.getElementById("btn-ln-month-next")
     ].filter(Boolean);
 
     const idx = this.availableMonths.indexOf(this.selectedMonth);
@@ -896,7 +1035,7 @@ class BitChordPulseApp {
     // Filter data for selected month
     const monthState = PulseAnalytics.filterState(this.masterState, this.selectedMonth, false);
     const monthKpis = PulseAnalytics.computeHeroKPIs(monthState);
-    const monthArtists = PulseAnalytics.computeArtistLeaderboard(monthState, "primary");
+    const monthArtists = PulseAnalytics.computeArtistLeaderboard(monthState, null);
     const monthSongs = PulseAnalytics.computeSongsAndAlbums(monthState);
 
     // Summary Hero Strip
@@ -920,7 +1059,9 @@ class BitChordPulseApp {
     const artistImg = document.getElementById("ln-month-artist-img");
 
     if (artistName) artistName.textContent = topArtist.name;
-    if (artistMeta) artistMeta.textContent = `${topArtist.hours} hrs • ${topArtist.plays} plays`;
+    if (artistMeta) artistMeta.textContent = this.isPlaysRanked()
+      ? `${formatNumber(topArtist.plays)} plays • ${topArtist.hours} hrs`
+      : `${topArtist.hours} hrs • ${formatNumber(topArtist.plays)} plays`;
     if (artistImg && topArtist.name) {
       artistImg.setAttribute("data-artist-portrait", encodeURIComponent(topArtist.name));
       artistImg.setAttribute("referrerpolicy", "no-referrer");
@@ -1026,6 +1167,7 @@ class BitChordPulseApp {
       hoursData.push(dayData ? parseFloat((dayData.ms / 3600000).toFixed(2)) : 0);
     }
 
+    const pal = this.getThemePalette();
     this.charts.monthDays = new Chart(canvas, {
       type: "bar",
       data: {
@@ -1033,8 +1175,10 @@ class BitChordPulseApp {
         datasets: [
           {
             data: hoursData,
-            backgroundColor: "rgba(250, 36, 60, 0.8)",
-            hoverBackgroundColor: "#FF6B81",
+            backgroundColor: pal.isMulti
+              ? hoursData.map((_, i) => pal.multiPalette[i % pal.multiPalette.length])
+              : `rgba(${pal.accentRgb}, 0.82)`,
+            hoverBackgroundColor: pal.accentRose,
             borderRadius: 6,
             barThickness: "flex"
           }
@@ -1054,8 +1198,10 @@ class BitChordPulseApp {
         plugins: {
           legend: { display: false },
           tooltip: {
-            backgroundColor: "rgba(18, 18, 24, 0.94)",
-            borderColor: "rgba(255, 255, 255, 0.12)",
+            backgroundColor: pal.tooltipBg,
+            borderColor: pal.tooltipBorder,
+            titleColor: pal.tooltipTitle,
+            bodyColor: pal.tooltipBody,
             borderWidth: 1,
             callbacks: {
               title: items => `Date: ${dateStrings[items[0].index]}`,
@@ -1066,12 +1212,12 @@ class BitChordPulseApp {
         scales: {
           x: {
             grid: { display: false },
-            ticks: { color: "rgba(255, 255, 255, 0.4)", font: { family: "Inter", size: 10 } }
+            ticks: { color: pal.tickColor, font: { family: "Inter", size: 10 } }
           },
           y: {
-            grid: { color: "rgba(255, 255, 255, 0.04)" },
+            grid: { color: pal.gridColor },
             ticks: {
-              color: "rgba(255, 255, 255, 0.4)",
+              color: pal.tickColor,
               font: { family: "Inter", size: 10 },
               callback: v => `${v}h`
             }
@@ -1438,10 +1584,11 @@ class BitChordPulseApp {
     const labels = weekData.days.map(d => `${d.dayName} (${this.formatDateShort(d.date)})`);
     const hoursData = weekData.days.map(d => d.hours);
 
+    const pal = this.getThemePalette();
     const ctx = canvas.getContext("2d");
     const gradient = ctx.createLinearGradient(0, 0, 0, 260);
-    gradient.addColorStop(0, "rgba(250, 36, 60, 0.95)");
-    gradient.addColorStop(1, "rgba(255, 94, 126, 0.35)");
+    gradient.addColorStop(0, `rgba(${pal.accentRgb}, 0.95)`);
+    gradient.addColorStop(1, `rgba(${pal.accentRgb}, 0.35)`);
 
     this.charts.weeklyDays = new Chart(canvas, {
       type: "bar",
@@ -1449,7 +1596,9 @@ class BitChordPulseApp {
         labels,
         datasets: [{
           data: hoursData,
-          backgroundColor: gradient,
+          backgroundColor: pal.isMulti
+            ? hoursData.map((_, i) => pal.multiPalette[i % pal.multiPalette.length])
+            : gradient,
           borderRadius: 8,
           borderSkipped: false,
           maxBarThickness: 38
@@ -1461,10 +1610,10 @@ class BitChordPulseApp {
         plugins: {
           legend: { display: false },
           tooltip: {
-            backgroundColor: "rgba(18, 18, 24, 0.94)",
-            titleColor: "#FA243C",
-            bodyColor: "#FFFFFF",
-            borderColor: "rgba(250, 36, 60, 0.35)",
+            backgroundColor: pal.tooltipBg,
+            titleColor: pal.accent,
+            bodyColor: pal.tooltipBody,
+            borderColor: pal.tooltipBorder,
             borderWidth: 1,
             padding: 12,
             cornerRadius: 12,
@@ -1476,12 +1625,12 @@ class BitChordPulseApp {
         scales: {
           x: {
             grid: { display: false },
-            ticks: { color: "rgba(255, 255, 255, 0.65)", font: { size: 11.5, family: "Inter" } }
+            ticks: { color: pal.labelColor, font: { size: 11.5, family: "Inter" } }
           },
           y: {
-            grid: { color: "rgba(255, 255, 255, 0.05)" },
+            grid: { color: pal.gridColor },
             ticks: {
-              color: "rgba(255, 255, 255, 0.45)",
+              color: pal.tickColor,
               callback: val => val + "h",
               font: { size: 10.5, family: "Inter" }
             }
@@ -1898,10 +2047,11 @@ class BitChordPulseApp {
     const isProjected = this.dayHourlyMode === "projected";
     const dataValues = isProjected ? dayData.projectedHourlyHours : dayData.exactHourlyPlays;
 
+    const pal = this.getThemePalette();
     const ctx = canvas.getContext("2d");
     const gradient = ctx.createLinearGradient(0, 0, 0, 240);
-    gradient.addColorStop(0, "rgba(250, 36, 60, 0.4)");
-    gradient.addColorStop(1, "rgba(250, 36, 60, 0.0)");
+    gradient.addColorStop(0, `rgba(${pal.accentRgb}, 0.4)`);
+    gradient.addColorStop(1, `rgba(${pal.accentRgb}, 0.0)`);
 
     this.charts.dailyHourly = new Chart(canvas, {
       type: isProjected ? "line" : "bar",
@@ -1910,8 +2060,8 @@ class BitChordPulseApp {
         datasets: [
           {
             data: dataValues,
-            borderColor: "#FA243C",
-            backgroundColor: isProjected ? gradient : "rgba(250, 36, 60, 0.8)",
+            borderColor: pal.accent,
+            backgroundColor: isProjected ? gradient : (pal.isMulti ? dataValues.map((_, i) => pal.multiPalette[i % pal.multiPalette.length]) : `rgba(${pal.accentRgb}, 0.8)`),
             borderWidth: 2,
             tension: 0.38,
             fill: isProjected,
@@ -1926,8 +2076,10 @@ class BitChordPulseApp {
         plugins: {
           legend: { display: false },
           tooltip: {
-            backgroundColor: "rgba(18, 18, 24, 0.94)",
-            borderColor: "rgba(255, 255, 255, 0.12)",
+            backgroundColor: pal.tooltipBg,
+            borderColor: pal.tooltipBorder,
+            titleColor: pal.tooltipTitle,
+            bodyColor: pal.tooltipBody,
             borderWidth: 1,
             callbacks: {
               label: ctx => isProjected ? ` ${ctx.parsed.y} hrs listened` : ` ${ctx.parsed.y} plays`
@@ -1937,12 +2089,12 @@ class BitChordPulseApp {
         scales: {
           x: {
             grid: { display: false },
-            ticks: { color: "rgba(255, 255, 255, 0.4)", font: { family: "Inter", size: 10 }, maxTicksLimit: 12 }
+            ticks: { color: pal.tickColor, font: { family: "Inter", size: 10 }, maxTicksLimit: 12 }
           },
           y: {
-            grid: { color: "rgba(255, 255, 255, 0.04)" },
+            grid: { color: pal.gridColor },
             ticks: {
-              color: "rgba(255, 255, 255, 0.4)",
+              color: pal.tickColor,
               font: { family: "Inter", size: 10 },
               callback: v => isProjected ? `${v}h` : v
             }
@@ -1983,12 +2135,13 @@ class BitChordPulseApp {
     }
 
     const currentYear = this.heatmapYear || (this.availableYears?.[this.availableYears.length - 1]) || 2026;
-    const monthFilter = (!this.selectedMonth || this.selectedMonth === "all")
-      ? (this.heatmapViewMode === "github" ? String(currentYear) : (this.availableMonths?.[this.availableMonths.length - 1] || "all"))
+    const activeMonthStr = (!this.selectedMonth || this.selectedMonth === "all")
+      ? (this.availableMonths?.[this.availableMonths.length - 1] || `${currentYear}-11`)
       : this.selectedMonth;
-    const filteredMonth = PulseAnalytics.filterState(this.masterState, monthFilter, false);
+    const summaryFilter = this.heatmapViewMode === "github" ? String(currentYear) : activeMonthStr;
+    const filteredScope = PulseAnalytics.filterState(this.masterState, summaryFilter, false);
 
-    this.renderMonthSummaryStrip(filteredMonth);
+    this.renderMonthSummaryStrip(filteredScope);
     if (this.heatmapViewMode === "github") {
       document.getElementById("github-heatmap-view")?.classList.remove("hidden");
       document.getElementById("month-calendar-cover-view")?.classList.add("hidden");
@@ -2001,84 +2154,20 @@ class BitChordPulseApp {
       document.getElementById("month-calendar-cover-view")?.classList.remove("hidden");
       if (yearSelector) yearSelector.classList.add("hidden");
 
-      const activeMonthStr = (!this.selectedMonth || this.selectedMonth === "all")
-        ? (this.availableMonths?.[this.availableMonths.length - 1] || "2026-11")
-        : this.selectedMonth;
       const monthName = this.formatMonthName(activeMonthStr);
       document.getElementById("heatmap-display-title").textContent = `${monthName} Calendar (Cover Art View)`;
       document.getElementById("heatmap-display-subtitle").textContent = "Every day displays the album artwork of your #1 most played anthem";
-      this.renderMonthCalendarCoverView(filteredMonth);
+      this.renderMonthCalendarCoverView(filteredScope);
     }
  }
 
  renderTimeNavigatorBar() {
-    const strip = document.getElementById("months-pill-strip");
-    if (!strip) return;
-
-    const isMonthCover = this.heatmapViewMode === "month-cover";
-    const activeMonth = (!this.selectedMonth || this.selectedMonth === "all")
-      ? (isMonthCover && this.availableMonths?.length > 0 ? this.availableMonths[this.availableMonths.length - 1] : "all")
-      : this.selectedMonth;
-
-    let html = `<button class="month-pill-btn ${this.selectedMonth === 'all' && !isMonthCover ? 'active' : ''}" data-month="all">All Months</button>`;
-
-    if (this.availableMonths) {
-      this.availableMonths.forEach(m => {
-        const label = this.formatMonthShort(m);
-        const isActive = activeMonth === m ? "active" : "";
-        html += `<button class="month-pill-btn ${isActive}" data-month="${m}">${label}</button>`;
-      });
-    }
-
-    strip.innerHTML = html;
-
-    strip.querySelectorAll(".month-pill-btn").forEach(btn => {
-      btn.onclick = () => {
-        const m = btn.getAttribute("data-month");
-        this.selectedMonth = m;
-        this.renderTabTimeRhythm();
-      };
-    });
-
-    const prevBtn = document.getElementById("btn-month-prev");
-    const nextBtn = document.getElementById("btn-month-next");
-
-    if (prevBtn) {
-      prevBtn.onclick = () => {
-        const curr = (!this.selectedMonth || this.selectedMonth === "all")
-          ? (this.availableMonths?.length > 0 ? this.availableMonths[this.availableMonths.length - 1] : null)
-          : this.selectedMonth;
-        const idx = this.availableMonths ? this.availableMonths.indexOf(curr) : -1;
-        if (idx > 0) {
-          this.selectedMonth = this.availableMonths[idx - 1];
-          this.renderTabTimeRhythm();
-        } else if (idx === 0 && !isMonthCover) {
-          this.selectedMonth = "all";
-          this.renderTabTimeRhythm();
-        }
-      };
-    }
-
-    if (nextBtn) {
-      nextBtn.onclick = () => {
-        const curr = (!this.selectedMonth || this.selectedMonth === "all")
-          ? (this.availableMonths?.length > 0 ? this.availableMonths[0] : null)
-          : this.selectedMonth;
-        const idx = this.availableMonths ? this.availableMonths.indexOf(curr) : -1;
-        if (idx >= 0 && idx < this.availableMonths.length - 1) {
-          this.selectedMonth = this.availableMonths[idx + 1];
-          this.renderTabTimeRhythm();
-        } else if (idx === this.availableMonths.length - 1 && !isMonthCover) {
-          this.selectedMonth = "all";
-          this.renderTabTimeRhythm();
-        }
-      };
-    }
+    // Hierarchical month/year/decade navigation lives inside Cover Art Calendar header (#rhythm-cal-nav)
  }
 
  renderMonthSummaryStrip(filteredMonth) {
     const kpis = PulseAnalytics.computeHeroKPIs(filteredMonth);
-    const artists = PulseAnalytics.computeArtistLeaderboard(filteredMonth, "primary");
+    const artists = PulseAnalytics.computeArtistLeaderboard(filteredMonth, null);
     const songs = PulseAnalytics.computeSongsAndAlbums(filteredMonth);
 
     const hoursEl = document.getElementById("ms-summary-hours");
@@ -2262,8 +2351,12 @@ class BitChordPulseApp {
  renderMonthCalendarCoverView(filteredMonth) {
     const container = document.getElementById("cal-month-days-grid");
     const galleryContainer = document.getElementById("cal-month-anthem-gallery");
+    const pickerGrid = document.getElementById("rhythm-cal-picker-grid");
     const subviewToggle = document.getElementById("cal-subview-toggle");
     const weekdayHeader = document.getElementById("cal-weekday-header-row");
+    const calTitleBtn = document.getElementById("rhythm-cal-title");
+    const calPrevBtn = document.getElementById("rhythm-cal-prev");
+    const calNextBtn = document.getElementById("rhythm-cal-next");
     if (!container) return;
 
     if (!this.availableMonths || this.availableMonths.length === 0) {
@@ -2275,9 +2368,118 @@ class BitChordPulseApp {
     let monthStr = this.selectedMonth;
     if (!monthStr || monthStr === "all") {
       monthStr = this.availableMonths[this.availableMonths.length - 1];
+      this.selectedMonth = monthStr;
+    }
+    if (!monthStr || !monthStr.includes("-")) return;
+
+    const [selYearNum, selMonthNum] = monthStr.split("-").map(Number);
+    if (!this._rhythmCalLevel) this._rhythmCalLevel = "month";
+    if (this._rhythmViewYear === undefined) this._rhythmViewYear = selYearNum;
+
+    const activeMonthSet = new Set(this.availableMonths || []);
+    const activeYearSet = new Set((this.availableMonths || []).map(x => x.slice(0, 4)));
+
+    if (!this._rhythmCalNavBound) {
+      this._rhythmCalNavBound = true;
+      calTitleBtn?.addEventListener("click", () => {
+        if (this._rhythmCalLevel === "month") {
+          this._rhythmViewYear = parseInt((this.selectedMonth || "2026-11").split("-")[0], 10);
+          this._rhythmCalLevel = "year";
+        } else if (this._rhythmCalLevel === "year") {
+          this._rhythmCalLevel = "decade";
+        } else {
+          this._rhythmCalLevel = "month";
+        }
+        this.renderMonthCalendarCoverView();
+      });
+
+      const stepRhythmNav = (delta) => {
+        if (this._rhythmCalLevel === "decade") {
+          this._rhythmViewYear = (this._rhythmViewYear ?? selYearNum) + delta * 12;
+          this.renderMonthCalendarCoverView();
+        } else if (this._rhythmCalLevel === "year") {
+          this._rhythmViewYear = (this._rhythmViewYear ?? selYearNum) + delta;
+          this.renderMonthCalendarCoverView();
+        } else {
+          const [cy, cm] = (this.selectedMonth || monthStr).split("-").map(Number);
+          let ny = cy, nm = cm + delta;
+          if (nm < 1) { nm = 12; ny -= 1; }
+          else if (nm > 12) { nm = 1; ny += 1; }
+          this.selectedMonth = `${ny}-${String(nm).padStart(2, "0")}`;
+          this._rhythmViewYear = ny;
+          this.renderTabTimeRhythm();
+        }
+      };
+      calPrevBtn?.addEventListener("click", () => stepRhythmNav(-1));
+      calNextBtn?.addEventListener("click", () => stepRhythmNav(1));
     }
 
-    if (!monthStr || !monthStr.includes("-")) return;
+    const isGalleryMode = subviewToggle?.querySelector(".view-toggle-btn.active")?.getAttribute("data-cal-subview") === "gallery";
+    if (this._rhythmCalLevel === "decade") {
+      const yr = this._rhythmViewYear ?? selYearNum;
+      const startY = Math.floor(yr / 12) * 12;
+      if (calTitleBtn) calTitleBtn.textContent = `${startY} – ${startY + 11}`;
+      container.classList.add("hidden");
+      weekdayHeader?.classList.add("hidden");
+      galleryContainer?.classList.add("hidden");
+      if (pickerGrid) {
+        pickerGrid.classList.remove("hidden");
+        let html = "";
+        for (let y = startY; y < startY + 12; y++) {
+          const isCur = y === selYearNum;
+          const hasD = activeYearSet.has(String(y));
+          html += `<button type="button" class="cal-tile ${isCur ? "active" : ""} ${hasD ? "has-data" : "no-data"}" data-ry-year="${y}">${y}</button>`;
+        }
+        pickerGrid.innerHTML = html;
+        pickerGrid.querySelectorAll("[data-ry-year]").forEach(btn => {
+          btn.onclick = () => {
+            this._rhythmViewYear = parseInt(btn.getAttribute("data-ry-year"), 10);
+            this._rhythmCalLevel = "year";
+            this.renderMonthCalendarCoverView();
+          };
+        });
+      }
+      return;
+    }
+
+    if (this._rhythmCalLevel === "year") {
+      const yr = this._rhythmViewYear ?? selYearNum;
+      if (calTitleBtn) calTitleBtn.textContent = `${yr}`;
+      container.classList.add("hidden");
+      weekdayHeader?.classList.add("hidden");
+      galleryContainer?.classList.add("hidden");
+      if (pickerGrid) {
+        pickerGrid.classList.remove("hidden");
+        const mNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        pickerGrid.innerHTML = mNames.map((name, idx) => {
+          const ym = `${yr}-${String(idx + 1).padStart(2, "0")}`;
+          const isCur = ym === monthStr;
+          const hasD = activeMonthSet.has(ym);
+          return `<button type="button" class="cal-tile ${isCur ? "active" : ""} ${hasD ? "has-data" : "no-data"}" data-ry-month="${ym}">${name}</button>`;
+        }).join("");
+        pickerGrid.querySelectorAll("[data-ry-month]").forEach(btn => {
+          btn.onclick = () => {
+            this.selectedMonth = btn.getAttribute("data-ry-month");
+            this._rhythmViewYear = yr;
+            this._rhythmCalLevel = "month";
+            this.renderTabTimeRhythm();
+          };
+        });
+      }
+      return;
+    }
+
+    pickerGrid?.classList.add("hidden");
+    if (isGalleryMode) {
+      container.classList.add("hidden");
+      weekdayHeader?.classList.add("hidden");
+      galleryContainer?.classList.remove("hidden");
+    } else {
+      container.classList.remove("hidden");
+      weekdayHeader?.classList.remove("hidden");
+      galleryContainer?.classList.add("hidden");
+    }
+    if (calTitleBtn) calTitleBtn.textContent = this.formatMonthName(monthStr);
 
     // Filter specifically for this month so month's dates and tracks are fully populated
     const monthState = (monthStr === this.selectedMonth && filteredMonth && filteredMonth.dates)
@@ -2368,6 +2570,12 @@ class BitChordPulseApp {
         btn.onclick = () => {
           subviewToggle.querySelectorAll(".view-toggle-btn").forEach(b => b.classList.remove("active"));
           btn.classList.add("active");
+          this._rhythmCalLevel = "month";
+          pickerGrid?.classList.add("hidden");
+          const curMonth = (!this.selectedMonth || this.selectedMonth === "all")
+            ? (this.availableMonths?.[this.availableMonths.length - 1] || "2026-11")
+            : this.selectedMonth;
+          if (calTitleBtn) calTitleBtn.textContent = this.formatMonthName(curMonth);
           const mode = btn.getAttribute("data-cal-subview");
           if (mode === "gallery") {
             container.classList.add("hidden");
@@ -2505,7 +2713,8 @@ class BitChordPulseApp {
 
     if (this.charts.inspectorHourly) this.charts.inspectorHourly.destroy();
 
-    const labels = Array.from({ length: 24 }, (_, i) => `${i}`);
+    const pal = this.getThemePalette();
+    const labels = Array.from({ length: 24 }, (_, i) => formatHour12(i));
     const dataValues = dayData.projectedHourlyHours;
 
     this.charts.inspectorHourly = new Chart(canvas, {
@@ -2515,8 +2724,10 @@ class BitChordPulseApp {
         datasets: [
           {
             data: dataValues,
-            backgroundColor: "rgba(250, 36, 60, 0.75)",
-            hoverBackgroundColor: "#FF6B81",
+            backgroundColor: pal.isMulti
+              ? dataValues.map((_, i) => pal.multiPalette[i % pal.multiPalette.length])
+              : `rgba(${pal.accentRgb}, 0.75)`,
+            hoverBackgroundColor: pal.accentRose,
             borderRadius: 4
           }
         ]
@@ -2527,11 +2738,13 @@ class BitChordPulseApp {
         plugins: {
           legend: { display: false },
           tooltip: {
-            backgroundColor: "rgba(18, 18, 24, 0.94)",
-            borderColor: "rgba(255, 255, 255, 0.12)",
+            backgroundColor: pal.tooltipBg,
+            borderColor: pal.tooltipBorder,
+            titleColor: pal.tooltipTitle,
+            bodyColor: pal.tooltipBody,
             borderWidth: 1,
             callbacks: {
-              title: items => `${items[0].label}:00`,
+              title: items => `${items[0].label}`,
               label: ctx => ` ${ctx.parsed.y} hrs`
             }
           }
@@ -2539,11 +2752,11 @@ class BitChordPulseApp {
         scales: {
           x: {
             grid: { display: false },
-            ticks: { color: "rgba(255, 255, 255, 0.3)", font: { family: "Inter", size: 9 }, maxTicksLimit: 12 }
+            ticks: { color: pal.tickColor, font: { family: "Inter", size: 9 }, maxTicksLimit: 8 }
           },
           y: {
-            grid: { color: "rgba(255, 255, 255, 0.04)" },
-            ticks: { color: "rgba(255, 255, 255, 0.3)", font: { family: "Inter", size: 9 }, callback: v => `${v}h` }
+            grid: { color: pal.gridColor },
+            ticks: { color: pal.tickColor, font: { family: "Inter", size: 9 }, callback: v => `${v}h` }
           }
         }
       }
@@ -2556,10 +2769,21 @@ class BitChordPulseApp {
 
     if (this.charts.circadian) this.charts.circadian.destroy();
 
+    const pal = this.getThemePalette();
     const ctx = canvas.getContext("2d");
     const gradient = ctx.createLinearGradient(0, 0, 0, 200);
-    gradient.addColorStop(0, "rgba(250, 36, 60, 0.35)");
-    gradient.addColorStop(1, "rgba(250, 36, 60, 0.0)");
+    gradient.addColorStop(0, `rgba(${pal.accentRgb}, 0.35)`);
+    gradient.addColorStop(1, `rgba(${pal.accentRgb}, 0.0)`);
+
+    let strokeStyle = pal.accent;
+    if (pal.isMulti) {
+      const mLine = ctx.createLinearGradient(0, 0, canvas.width || 600, 0);
+      mLine.addColorStop(0, "#6366F1");
+      mLine.addColorStop(0.35, "#06B6D4");
+      mLine.addColorStop(0.7, "#F59E0B");
+      mLine.addColorStop(1, "#FA243C");
+      strokeStyle = mLine;
+    }
 
     const labels = Array.from({ length: 24 }, (_, i) => formatHour12(i));
 
@@ -2570,7 +2794,7 @@ class BitChordPulseApp {
         datasets: [
           {
             data: hourlyData.hourlyPlays,
-            borderColor: "#FA243C",
+            borderColor: strokeStyle,
             backgroundColor: gradient,
             borderWidth: 2,
             tension: 0.4,
@@ -2586,11 +2810,11 @@ class BitChordPulseApp {
         plugins: {
           legend: { display: false },
           tooltip: {
-            backgroundColor: "#1c1c1e",
-            borderColor: "rgba(255, 255, 255, 0.15)",
+            backgroundColor: pal.tooltipBg,
+            borderColor: pal.tooltipBorder,
             borderWidth: 1,
-            titleColor: "#FFFFFF",
-            bodyColor: "#FFFFFF",
+            titleColor: pal.tooltipTitle,
+            bodyColor: pal.tooltipBody,
             callbacks: {
               label: ctx => ` ${formatNumber(ctx.parsed.y)} plays`
             }
@@ -2599,12 +2823,12 @@ class BitChordPulseApp {
         scales: {
           x: {
             grid: { display: false },
-            ticks: { color: "rgba(255, 255, 255, 0.45)", font: { family: "Inter", size: 10 }, maxTicksLimit: 9 }
+            ticks: { color: pal.tickColor, font: { family: "Inter", size: 10 }, maxTicksLimit: 9 }
           },
           y: {
             beginAtZero: true,
-            grid: { color: "rgba(255, 255, 255, 0.04)" },
-            ticks: { color: "rgba(255, 255, 255, 0.45)", font: { family: "Inter", size: 10 }, callback: v => `${formatNumber(v)} plays` }
+            grid: { color: pal.gridColor },
+            ticks: { color: pal.tickColor, font: { family: "Inter", size: 10 }, callback: v => `${formatNumber(v)} plays` }
           }
         }
       }
@@ -2617,10 +2841,11 @@ class BitChordPulseApp {
 
     if (this.charts.weeklyBars) this.charts.weeklyBars.destroy();
 
+    const pal = this.getThemePalette();
     const ctx = canvas.getContext("2d");
     const grad = ctx.createLinearGradient(0, 0, 0, 220);
-    grad.addColorStop(0, "rgba(250, 36, 60, 0.95)");
-    grad.addColorStop(1, "rgba(255, 94, 126, 0.25)");
+    grad.addColorStop(0, `rgba(${pal.accentRgb}, 0.95)`);
+    grad.addColorStop(1, `rgba(${pal.accentRgb}, 0.25)`);
 
     this.charts.weeklyBars = new Chart(canvas, {
       type: "bar",
@@ -2629,8 +2854,10 @@ class BitChordPulseApp {
         datasets: [
           {
             data: weeklyData.radarAveragesHours,
-            backgroundColor: grad,
-            hoverBackgroundColor: "#FF5E7E",
+            backgroundColor: pal.isMulti
+              ? weeklyData.daysOfWeek.map((_, i) => pal.multiPalette[i % pal.multiPalette.length])
+              : grad,
+            hoverBackgroundColor: pal.accentRose,
             borderRadius: 10,
             borderSkipped: false,
             maxBarThickness: 28
@@ -2643,11 +2870,11 @@ class BitChordPulseApp {
         plugins: {
           legend: { display: false },
           tooltip: {
-            backgroundColor: "#1c1c1e",
-            borderColor: "rgba(255, 255, 255, 0.15)",
+            backgroundColor: pal.tooltipBg,
+            borderColor: pal.tooltipBorder,
             borderWidth: 1,
-            titleColor: "#FFFFFF",
-            bodyColor: "#FFFFFF",
+            titleColor: pal.tooltipTitle,
+            bodyColor: pal.tooltipBody,
             callbacks: {
               label: ctx => ` ${ctx.parsed.y} hrs average`
             }
@@ -2656,13 +2883,13 @@ class BitChordPulseApp {
         scales: {
           x: {
             grid: { display: false },
-            ticks: { color: "rgba(255, 255, 255, 0.65)", font: { family: "Inter", size: 11, weight: "600" } }
+            ticks: { color: pal.labelColor, font: { family: "Inter", size: 11, weight: "600" } }
           },
           y: {
             beginAtZero: true,
-            grid: { color: "rgba(255, 255, 255, 0.05)" },
+            grid: { color: pal.gridColor },
             ticks: {
-              color: "rgba(255, 255, 255, 0.45)",
+              color: pal.tickColor,
               font: { family: "Inter", size: 10 },
               callback: v => `${v}h`
             }
@@ -2678,6 +2905,7 @@ class BitChordPulseApp {
 
     if (this.charts.monthlyHorizon) this.charts.monthlyHorizon.destroy();
 
+    const pal = this.getThemePalette();
     const isSingleYear = this.masterTimeMode === "yearly";
     const labels = monthlyYearly.monthsSummary.map(m => formatMonthLabel(m.month, "short", isSingleYear));
     const rawMonths = monthlyYearly.monthsSummary.map(m => m.month);
@@ -2687,8 +2915,8 @@ class BitChordPulseApp {
 
     const ctx = canvas.getContext("2d");
     const mGrad = ctx.createLinearGradient(0, 0, 0, 260);
-    mGrad.addColorStop(0, "rgba(250, 36, 60, 0.95)");
-    mGrad.addColorStop(1, "rgba(250, 36, 60, 0.22)");
+    mGrad.addColorStop(0, `rgba(${pal.accentRgb}, 0.95)`);
+    mGrad.addColorStop(1, `rgba(${pal.accentRgb}, 0.22)`);
 
     this.charts.monthlyHorizon = new Chart(canvas, {
       type: "bar",
@@ -2697,8 +2925,10 @@ class BitChordPulseApp {
         datasets: [
           {
             data: dataValues,
-            backgroundColor: mGrad,
-            hoverBackgroundColor: "#FF5E7E",
+            backgroundColor: pal.isMulti
+              ? dataValues.map((_, i) => pal.multiPalette[i % pal.multiPalette.length])
+              : mGrad,
+            hoverBackgroundColor: pal.accentRose,
             borderRadius: 10,
             borderSkipped: false,
             maxBarThickness: 36
@@ -2711,11 +2941,11 @@ class BitChordPulseApp {
         plugins: {
           legend: { display: false },
           tooltip: {
-            backgroundColor: "#1c1c1e",
-            borderColor: "rgba(255, 255, 255, 0.15)",
+            backgroundColor: pal.tooltipBg,
+            borderColor: pal.tooltipBorder,
             borderWidth: 1,
-            titleColor: "#FFFFFF",
-            bodyColor: "#FFFFFF",
+            titleColor: pal.tooltipTitle,
+            bodyColor: pal.tooltipBody,
             callbacks: {
               title: items => {
                 const idx = items[0]?.dataIndex ?? 0;
@@ -2731,12 +2961,12 @@ class BitChordPulseApp {
         scales: {
           x: {
             grid: { display: false },
-            ticks: { color: "rgba(255, 255, 255, 0.5)", font: { family: "Inter" } }
+            ticks: { color: pal.tickColor, font: { family: "Inter" } }
           },
           y: {
-            grid: { color: "rgba(255, 255, 255, 0.04)" },
+            grid: { color: pal.gridColor },
             ticks: {
-              color: "rgba(255, 255, 255, 0.35)",
+              color: pal.tickColor,
               font: { family: "Inter" },
               callback: v => (this.monthMetric === "hours" ? `${v}h` : v)
             }
@@ -2752,18 +2982,19 @@ class BitChordPulseApp {
    * =========================================================================
    */
  async renderTabArtists(filtered) {
-    const data = PulseAnalytics.computeArtistLeaderboard(filtered, "primary");
+    const data = PulseAnalytics.computeArtistLeaderboard(filtered, null);
 
     // 1. Interactive Artist Gravity Constellation vs Mobile Collaborations Switcher
     const constToggle = document.getElementById("constellation-view-toggle");
     const canvasWrap = document.getElementById("constellation-canvas-wrap");
     const collabsView = document.getElementById("constellation-collabs-view");
 
-    // Automatically default to clean Collaborations list on mobile devices (< 768px)
+    // Default to Creative Duos Split Studio on all screen sizes
     if (this._userConstellationMode === undefined) {
-      this._userConstellationMode = (window.innerWidth < 768) ? "collabs" : "canvas";
+      this._userConstellationMode = "collabs";
     }
 
+    const hoverBanner = document.getElementById("constellation-hover-banner");
     const applyConstellationMode = (mode) => {
       this._userConstellationMode = mode;
       if (constToggle) {
@@ -2773,9 +3004,11 @@ class BitChordPulseApp {
       }
       if (mode === "collabs") {
         if (canvasWrap) canvasWrap.classList.add("hidden");
+        if (hoverBanner) hoverBanner.classList.add("hidden");
         if (collabsView) collabsView.classList.remove("hidden");
       } else {
         if (canvasWrap) canvasWrap.classList.remove("hidden");
+        if (hoverBanner) hoverBanner.classList.remove("hidden");
         if (collabsView) collabsView.classList.add("hidden");
         this.renderArtistConstellation(data.leaderboard, filtered);
       }
@@ -2805,7 +3038,7 @@ class BitChordPulseApp {
             <div class="podium-info">
               <span class="podium-rank-tag">#${idx + 1} ARTIST</span>
               <div class="podium-name">${a.name}</div>
-              <div class="podium-metric">${a.hours} hrs • ${a.plays} plays</div>
+              <div class="podium-metric">${this.isPlaysRanked() ? `${formatNumber(a.plays)} plays • ${a.hours} hrs` : `${a.hours} hrs • ${formatNumber(a.plays)} plays`}</div>
               <span class="podium-top-chip" title="${topTrackTitle}">▶ ${topTrackTitle}</span>
             </div>
           </div>
@@ -2855,19 +3088,18 @@ class BitChordPulseApp {
  }
 
  renderConstellationCollabsView(artistsList, filteredState) {
-    const container = document.getElementById("constellation-collabs-view");
-    if (!container) return;
+    const duoListEl = document.getElementById("collab-duo-list");
+    const discogEl = document.getElementById("collab-discog-panel");
+    if (!duoListEl || !discogEl) return;
 
-    const topArtists = (artistsList || []).slice(0, 12);
+    const topArtists = (artistsList || []).slice(0, 14);
     if (topArtists.length === 0) {
-      container.innerHTML = `<div style="text-align:center; padding:20px; color:var(--text-tertiary);">No artists found</div>`;
+      duoListEl.innerHTML = `<div style="padding:20px; color:var(--text-tertiary);">No artists found</div>`;
+      discogEl.innerHTML = "";
       return;
     }
 
-    const allTracks = (filteredState && filteredState.tracks && filteredState.tracks.length > 0)
-      ? filteredState.tracks
-      : (this.masterState?.tracks || []);
-
+    const allTracks = (filteredState?.tracks?.length > 0) ? filteredState.tracks : (this.masterState?.tracks || []);
     const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const trackMatchesArtist = (t, artistName) => {
       const norm = artistName.toLowerCase().trim();
@@ -2881,170 +3113,138 @@ class BitChordPulseApp {
       return regex.test(t.artist || "") || regex.test(t.title || "");
     };
 
-    // Find all collaborations
+    const getInitials = (name) => String(name || "A").split(/\s+/).slice(0, 2).map(w => w[0] || "").join("").toUpperCase();
+    const monogramSvg = (name) => {
+      const init = getInitials(name);
+      return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#27272a"/><stop offset="100%" stop-color="#18181b"/></linearGradient></defs><rect width="80" height="80" rx="40" fill="url(#g)"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#e4e4e7" font-family="Inter,sans-serif" font-size="28" font-weight="700">${init}</text></svg>`)}`;
+    };
+
     const collabs = [];
     for (let i = 0; i < topArtists.length; i++) {
       for (let j = i + 1; j < topArtists.length; j++) {
         const artistA = topArtists[i];
         const artistB = topArtists[j];
-        const shared = [];
-        allTracks.forEach(t => {
-          if (trackMatchesArtist(t, artistA.name) && trackMatchesArtist(t, artistB.name)) {
-            shared.push(t.title);
-          }
-        });
-        if (shared.length > 0) {
-          const unique = Array.from(new Set(shared));
+        const sharedTracks = allTracks.filter(t => trackMatchesArtist(t, artistA.name) && trackMatchesArtist(t, artistB.name));
+        if (sharedTracks.length > 0) {
+          const totalMs = sharedTracks.reduce((sum, t) => sum + (t.ms || 0), 0);
           collabs.push({
+            id: `${i}-${j}`,
             artistA,
             artistB,
-            count: unique.length,
-            tracks: unique
+            count: sharedTracks.length,
+            totalHours: (totalMs / 3600000).toFixed(1),
+            tracks: [...sharedTracks].sort((a, b) => (b.ms || 0) - (a.ms || 0))
           });
         }
       }
     }
-    collabs.sort((a, b) => b.count - a.count);
-
-    // Group top artists by cultural world
-    const worldsMap = new Map();
-    topArtists.forEach(a => {
-      const w = PulseAnalytics.classifyCulturalWorld({ artist: a.name, title: "" });
-      const wName = w?.name || "Other Worlds";
-      if (!worldsMap.has(wName)) {
-        worldsMap.set(wName, { name: wName, color: w?.color || "#FA243C", artists: [] });
-      }
-      worldsMap.get(wName).artists.push(a);
-    });
-
-    let html = `
-      <div>
-        <div class="collabs-view-section-title">
-          <span> Direct Collaborations</span>
-          <span style="font-size:11px; font-weight:500; color:var(--text-tertiary);">${collabs.length} connection${collabs.length > 1 ? "s" : ""}</span>
-        </div>
-        <div class="collabs-cards-grid">
-    `;
+    collabs.sort((a, b) => b.count - a.count || parseFloat(b.totalHours) - parseFloat(a.totalHours));
 
     if (collabs.length === 0) {
-      html += `<div style="color:var(--text-tertiary); padding:16px;">No multi-artist collaborations recorded among top artists.</div>`;
-    } else {
-      collabs.forEach(c => {
-        const fallback = "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=120";
-        const sampleTracks = c.tracks.slice(0, 3).map(t => `<span class="collab-track-chip" title="${t}">${t}</span>`).join("");
-        const moreCount = c.tracks.length - 3;
-        const moreStr = moreCount > 0 ? `<span class="collab-track-chip" style="color:var(--accent-rose); font-weight:600;">+${moreCount} more</span>` : "";
-
-        html += `
-          <div class="collab-pair-card">
-            <div class="collab-pair-header">
-              <div class="collab-artist-unit" data-artist-name="${encodeURIComponent(c.artistA.name)}">
-                <div class="collab-avatar-wrap">
-                  <img class="collab-avatar-img" data-artist-portrait="${encodeURIComponent(c.artistA.name)}" src="${fallback}" alt="${c.artistA.name}" />
-                  <span class="collab-avatar-rank">#${c.artistA.rank || 1}</span>
-                </div>
-                <div class="collab-artist-meta">
-                  <div class="collab-artist-name">${c.artistA.name}</div>
-                  <div class="collab-artist-sub">${c.artistA.hours}h • ${c.artistA.plays}p</div>
-                </div>
-              </div>
-
-              <div class="collab-connector-pill">
-                <span> ${c.count} track${c.count > 1 ? "s" : ""}</span>
-              </div>
-
-              <div class="collab-artist-unit" data-artist-name="${encodeURIComponent(c.artistB.name)}" style="justify-content: flex-end; text-align: right;">
-                <div class="collab-artist-meta">
-                  <div class="collab-artist-name">${c.artistB.name}</div>
-                  <div class="collab-artist-sub">${c.artistB.hours}h • ${c.artistB.plays}p</div>
-                </div>
-                <div class="collab-avatar-wrap">
-                  <img class="collab-avatar-img" data-artist-portrait="${encodeURIComponent(c.artistB.name)}" src="${fallback}" alt="${c.artistB.name}" />
-                  <span class="collab-avatar-rank">#${c.artistB.rank || 1}</span>
-                </div>
-              </div>
-            </div>
-
-            <div class="collab-tracks-preview">
-              ${sampleTracks}
-              ${moreStr}
-            </div>
-          </div>
-        `;
-      });
+      duoListEl.innerHTML = `<div style="padding:20px; color:var(--text-tertiary);">No multi-artist collaborations recorded in this timeframe.</div>`;
+      discogEl.innerHTML = "";
+      return;
     }
 
-    html += `
-        </div>
-      </div>
+    const maxCount = Math.max(1, collabs[0].count);
+    let activeIdx = 0;
 
-      <div>
-        <div class="collabs-view-section-title">
-          <span> Sonic Galaxies (Shared Worlds)</span>
-          <span style="font-size:11px; font-weight:500; color:var(--text-tertiary);">${worldsMap.size} worlds</span>
-        </div>
-        <div class="galaxy-clusters-grid">
-    `;
+    const renderDiscog = (idx) => {
+      const c = collabs[idx];
+      if (!c) return;
+      const monoA = monogramSvg(c.artistA.name);
+      const monoB = monogramSvg(c.artistB.name);
 
-    worldsMap.forEach(w => {
-      const chips = w.artists.map(a => `
-        <span class="galaxy-artist-chip" data-artist-name="${encodeURIComponent(a.name)}">
-          <span class="galaxy-chip-rank">#${a.rank || 1}</span>
-          <span class="galaxy-chip-name">${a.name}</span>
-          <span class="galaxy-chip-hrs">${a.hours}h</span>
-        </span>
-      `).join("");
-
-      html += `
-        <div class="galaxy-cluster-card">
-          <div class="galaxy-cluster-header">
-            <span class="galaxy-cluster-title" style="color:${w.color};">
-              <span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:${w.color};"></span>
-              ${w.name}
-            </span>
-            <span class="galaxy-cluster-count">${w.artists.length} artists</span>
+      discogEl.innerHTML = `
+        <div class="collab-discog-header">
+          <div class="duo-avatars">
+            <img class="duo-avatar" data-artist-portrait="${encodeURIComponent(c.artistA.name)}" src="${monoA}" alt="${c.artistA.name}" />
+            <img class="duo-avatar" data-artist-portrait="${encodeURIComponent(c.artistB.name)}" src="${monoB}" alt="${c.artistB.name}" />
           </div>
-          <div class="galaxy-artists-flex">
-            ${chips}
+          <div style="min-width:0; flex:1;">
+            <div style="font-size:16px; font-weight:700; color:#fff;">${c.artistA.name} × ${c.artistB.name}</div>
+            <div style="font-size:12px; color:rgba(255,255,255,0.58); margin-top:2px;">${pluralize(c.count, "shared track")} · ${c.totalHours}h total listening</div>
           </div>
+        </div>
+        <div class="collab-tracks-list">
+          ${c.tracks.map((t, ti) => {
+            const artUrl = artEngine.getTrackArtworkUrl(t, this.masterState?.artMap, null, { size: "thumb" }) || artEngine.fallbackSvgUri;
+            const hrs = ((t.ms || 0) / 3600000).toFixed(1);
+            return `
+              <div class="collab-track-row">
+                <img class="collab-track-art" src="${artUrl}" alt="${t.title}" loading="lazy" />
+                <div class="collab-track-info">
+                  <div class="collab-track-title" title="${t.title}">${t.title}</div>
+                  <div class="collab-track-sub">${pluralize(t.plays || 0, "play")} · ${hrs}h</div>
+                </div>
+                <button class="collab-play-btn" data-collab-play="${ti}" title="Play 30s preview" aria-label="Play ${t.title}">${icon("play", 12)}</button>
+              </div>
+            `;
+          }).join("")}
         </div>
       `;
+
+      discogEl.querySelectorAll("[data-collab-play]").forEach(btn => {
+        btn.onclick = () => {
+          const track = c.tracks[parseInt(btn.getAttribute("data-collab-play"), 10)];
+          if (track) pulsePlayer.playTrackPreview(track, this.masterState?.artMap);
+        };
+      });
+
+      [c.artistA, c.artistB].forEach(a => {
+        artEngine.getArtistPortrait(a.name, this.masterState?.searchHistory, this.masterState?.portraitMap, a.topTracks)
+          .then(url => {
+            if (!url) return;
+            discogEl.querySelectorAll(`img[data-artist-portrait="${encodeURIComponent(a.name)}"]`).forEach(img => { img.src = url; });
+          });
+      });
+    };
+
+    duoListEl.innerHTML = collabs.slice(0, 18).map((c, idx) => {
+      const monoA = monogramSvg(c.artistA.name);
+      const monoB = monogramSvg(c.artistB.name);
+      const pct = Math.round((c.count / maxCount) * 100);
+      return `
+        <div class="collab-duo-row ${idx === 0 ? "active" : ""}" data-duo-idx="${idx}">
+          <div class="duo-avatars">
+            <img class="duo-avatar" data-artist-portrait="${encodeURIComponent(c.artistA.name)}" src="${monoA}" alt="${c.artistA.name}" />
+            <img class="duo-avatar" data-artist-portrait="${encodeURIComponent(c.artistB.name)}" src="${monoB}" alt="${c.artistB.name}" />
+          </div>
+          <div class="duo-meta">
+            <div class="duo-title" title="${c.artistA.name} × ${c.artistB.name}">${c.artistA.name} × ${c.artistB.name}</div>
+            <div class="duo-strength-bar"><span style="width:${pct}%"></span></div>
+          </div>
+          <div class="duo-stat">${c.count} · ${c.totalHours}h</div>
+        </div>
+      `;
+    }).join("");
+
+    duoListEl.querySelectorAll(".collab-duo-row").forEach(row => {
+      row.onclick = () => {
+        duoListEl.querySelectorAll(".collab-duo-row").forEach(r => r.classList.remove("active"));
+        row.classList.add("active");
+        activeIdx = parseInt(row.getAttribute("data-duo-idx"), 10);
+        renderDiscog(activeIdx);
+      };
     });
 
-    html += `
-        </div>
-      </div>
-    `;
-
-    container.innerHTML = html;
-
-    // Load artist portraits asynchronously
     topArtists.forEach(a => {
       artEngine.getArtistPortrait(a.name, this.masterState?.searchHistory, this.masterState?.portraitMap, a.topTracks)
         .then(url => {
           if (!url) return;
-          container.querySelectorAll(`img[data-artist-portrait="${encodeURIComponent(a.name)}"]`).forEach(img => {
-            img.src = url;
-          });
+          duoListEl.querySelectorAll(`img[data-artist-portrait="${encodeURIComponent(a.name)}"]`).forEach(img => { img.src = url; });
         });
     });
 
-    // Wire up clicks to open artist drawers
-    container.querySelectorAll("[data-artist-name]").forEach(el => {
-      el.onclick = () => {
-        const name = decodeURIComponent(el.getAttribute("data-artist-name"));
-        const artist = topArtists.find(x => x.name === name);
-        if (artist) this.openArtistDrawer(artist);
-      };
-    });
- }
+    renderDiscog(0);
+  }
 
   async renderArtistOrigins(filtered) {
     const canvas = document.getElementById("artists-world-map-canvas");
-    const chartCanvas = document.getElementById("chart-artist-countries");
     const listEl = document.getElementById("artists-country-breakdown-list");
-    const badgeEl = document.getElementById("badge-top-country");
+    const spotlightEl = document.getElementById("artists-country-spotlight");
     const tooltipEl = document.getElementById("world-map-tooltip");
+    const regionPills = document.getElementById("atlas-region-pills");
     if (!canvas) return;
 
     const origins = PulseAnalytics.computeArtistOrigins(filtered);
@@ -3064,26 +3264,21 @@ class BitChordPulseApp {
       }
     }
     if (tooltipEl) tooltipEl.classList.add("hidden");
-    if (badgeEl) {
-      badgeEl.textContent = geoCountries[0] ? `Top Origin: ${geoCountries[0].country} (${geoCountries[0].percent}%)` : "Top Origin: —";
-    }
 
     const rect = canvas.parentElement.getBoundingClientRect();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const W = Math.max(300, rect.width || 560);
-    const H = Math.max(220, rect.height || 310);
+    const H = Math.max(240, rect.height || 340);
     canvas.width = W * dpr;
     canvas.height = H * dpr;
     const ctx = canvas.getContext("2d");
     ctx.scale(dpr, dpr);
 
-    // Load Natural Earth 110m TopoJSON once and cache in memory
     if (!this._worldAtlasGeo && typeof d3 !== "undefined" && typeof topojson !== "undefined") {
       try {
         const res = await fetch("./assets/world-110m.json");
         const atlas = await res.json();
         const geo = topojson.feature(atlas, atlas.objects.countries);
-        // Filter out Antarctica (010) for cleaner visual framing
         geo.features = geo.features.filter(f => String(f.id) !== "010");
         this._worldAtlasGeo = geo;
       } catch (e) {
@@ -3091,29 +3286,64 @@ class BitChordPulseApp {
       }
     }
 
+    const pal = this.getThemePalette();
+    const usePlays = this.isPlaysRanked();
     const isoMap = new Map();
-    geoCountries.forEach(c => { if (c.iso) isoMap.set(String(c.iso), c); });
-
-    const useD3 = Boolean(this._worldAtlasGeo && typeof d3 !== "undefined");
-    const projection = useD3
-      ? d3.geoNaturalEarth1().fitExtent([[10, 12], [W - 10, H - 12]], this._worldAtlasGeo)
-      : null;
-    const geoPath = useD3 ? d3.geoPath(projection, ctx) : null;
-
-    const projectPt = (lat, lon) => {
-      if (projection) {
-        const pt = projection([lon, lat]);
-        if (pt) return { x: pt[0], y: pt[1] };
+    const maxGeoMetric = Math.max(1, ...geoCountries.map(c => usePlays ? (c.plays || 0) : (c.hours || 0)));
+    const lerp = (a, b, t) => Math.round(a + (b - a) * t);
+    const { r: ar, g: ag, b: ab } = (() => {
+      const clean = (pal.accent || "#FA243C").replace("#", "");
+      const num = parseInt(clean.length === 3 ? clean.split("").map(x => x + x).join("") : clean, 16);
+      return { r: (num >> 16) & 255, g: (num >> 8) & 255, b: num & 255 };
+    })();
+    const shadeAccent = (ratio) => {
+      const t = Math.pow(Math.max(0, Math.min(1, ratio)), 0.62);
+      const baseR = pal.isLight ? 148 : 38;
+      const baseG = pal.isLight ? 163 : 18;
+      const baseB = pal.isLight ? 184 : 42;
+      const r = lerp(baseR, ar, t);
+      const g = lerp(baseG, ag, t);
+      const b = lerp(baseB, ab, t);
+      const hex = `#${[r, g, b].map(v => v.toString(16).padStart(2, "0")).join("")}`;
+      const r2 = lerp(r, 255, 0.25);
+      const g2 = lerp(g, 255, 0.25);
+      const b2 = lerp(b, 255, 0.25);
+      const hex2 = `#${[r2, g2, b2].map(v => v.toString(16).padStart(2, "0")).join("")}`;
+      return { color: hex, gradient: [hex, hex2] };
+    };
+    geoCountries.forEach((c, ci) => {
+      if (pal.isMulti) {
+        const mc = pal.multiPalette[ci % pal.multiPalette.length];
+        c._monoColor = mc;
+        c._monoGrad = [mc, mc];
+      } else {
+        const s = shadeAccent((usePlays ? (c.plays || 0) : (c.hours || 0)) / maxGeoMetric);
+        c._monoColor = s.color;
+        c._monoGrad = s.gradient;
       }
-      return { x: ((lon + 180) / 360) * W, y: ((90 - lat) / 180) * H };
+      if (c.iso) isoMap.set(String(c.iso), c);
+    });
+    const useD3 = Boolean(this._worldAtlasGeo && typeof d3 !== "undefined");
+
+    const REGION_BOXES = {
+      world: null,
+      asia: { type: "Feature", geometry: { type: "MultiPoint", coordinates: [[58, 5], [150, 52]] } },
+      americas: { type: "Feature", geometry: { type: "MultiPoint", coordinates: [[-142, 12], [-50, 62]] } },
+      europe: { type: "Feature", geometry: { type: "MultiPoint", coordinates: [[-12, 36], [36, 62]] } }
     };
 
-    if (this._originsAnimId) {
-      cancelAnimationFrame(this._originsAnimId);
-      this._originsAnimId = null;
-    }
-
+    if (!this._atlasRegion) this._atlasRegion = "world";
+    let activeSelected = null;
     let activeHover = null;
+
+    const getProjection = () => {
+      if (!useD3) return null;
+      const box = REGION_BOXES[this._atlasRegion];
+      return box
+        ? d3.geoNaturalEarth1().fitExtent([[18, 18], [W - 18, H - 18]], box)
+        : d3.geoNaturalEarth1().fitExtent([[10, 12], [W - 10, H - 12]], this._worldAtlasGeo);
+    };
+
     const hexToRgba = (hex, a) => {
       const clean = (hex || "#F43F5E").replace("#", "");
       const num = parseInt(clean.length === 3 ? clean.split("").map(x => x + x).join("") : clean, 16);
@@ -3121,26 +3351,35 @@ class BitChordPulseApp {
       return `rgba(${r},${g},${b},${a})`;
     };
 
-    const drawMap = (hoveredCountry = null, phase = 0) => {
-      ctx.clearRect(0, 0, W, H);
+    if (this._originsAnimId) {
+      cancelAnimationFrame(this._originsAnimId);
+      this._originsAnimId = null;
+    }
 
-      // Deep midnight backdrop (#090B10)
-      ctx.fillStyle = "#090B10";
+    const drawMap = (focusCountry = null, phase = 0) => {
+      ctx.clearRect(0, 0, W, H);
+      const ocean = ctx.createRadialGradient(W * 0.5, H * 0.45, 30, W * 0.5, H * 0.5, Math.max(W, H) * 0.72);
+      ocean.addColorStop(0, pal.mapOcean0);
+      ocean.addColorStop(1, pal.mapOcean1);
+      ctx.fillStyle = ocean;
       ctx.fillRect(0, 0, W, H);
 
+      const projection = getProjection();
+      const geoPath = useD3 && projection ? d3.geoPath(projection, ctx) : null;
       const centroidMap = new Map();
 
       if (useD3 && geoPath) {
-        // Draw every real country polygon silhouette
         this._worldAtlasGeo.features.forEach(feat => {
           const match = isoMap.get(String(feat.id).padStart(3, "0"));
           ctx.beginPath();
           geoPath(feat);
           if (match) {
-            ctx.fillStyle = hoveredCountry === match ? match.color : hexToRgba(match.color, 0.65);
+            const col = match._monoColor || pal.accent;
+            const isDim = focusCountry && focusCountry !== match;
+            ctx.fillStyle = isDim ? hexToRgba(col, 0.22) : (focusCountry === match ? pal.accentRose : hexToRgba(col, 0.88));
             ctx.fill();
-            ctx.strokeStyle = hoveredCountry === match ? "#FFFFFF" : match.color;
-            ctx.lineWidth = hoveredCountry === match ? 1.6 : 0.9;
+            ctx.strokeStyle = isDim ? hexToRgba(col, 0.30) : (focusCountry === match ? (pal.isLight ? "#0F172A" : "#FFFFFF") : hexToRgba(match._monoGrad?.[1] || col, 0.85));
+            ctx.lineWidth = focusCountry === match ? 1.5 : 0.85;
             ctx.stroke();
 
             const cent = geoPath.centroid(feat);
@@ -3148,70 +3387,68 @@ class BitChordPulseApp {
               centroidMap.set(match.country, { x: cent[0], y: cent[1] });
             }
           } else {
-            ctx.fillStyle = "#161922";
+            ctx.fillStyle = pal.mapLand;
             ctx.fill();
-            ctx.strokeStyle = "#252A37";
-            ctx.lineWidth = 0.75;
+            ctx.strokeStyle = pal.mapLandBorder;
+            ctx.lineWidth = 0.65;
             ctx.stroke();
           }
         });
       }
 
-      // Concentric Translucent Sonar/Ripple Waves (Zero dots, zero nodes, zero flight arcs)
-      const maxHours = Math.max(1, ...geoCountries.map(c => c.hours));
-      const labelOffsets = {
-        "South Korea": { dx: -28, dy: -16, align: "right" },
-        "Japan": { dx: 26, dy: 12, align: "left" },
-        "Germany": { dx: 22, dy: -16, align: "left" },
-        "United Kingdom": { dx: -24, dy: -14, align: "right" }
-      };
-      const placedLabels = [];
+      const maxMetric = Math.max(1, ...geoCountries.map(c => usePlays ? (c.plays || 0) : (c.hours || 0)));
+      const placedBoxes = [];
+      const collidesBox = (bx, by, bw, bh) => placedBoxes.some(b =>
+        !(bx + bw < b.x || bx > b.x + b.w || by + bh < b.y || by > b.y + b.h)
+      );
 
       geoCountries.forEach((c, idx) => {
-        const p = centroidMap.get(c.country) || projectPt(c.lat, c.lon);
-        const shareScale = 0.65 + (c.hours / maxHours) * 0.85;
+        const p = centroidMap.get(c.country) || (projection
+          ? (() => { const pt = projection([c.lon, c.lat]); return pt ? { x: pt[0], y: pt[1] } : { x: W / 2, y: H / 2 }; })()
+          : { x: ((c.lon + 180) / 360) * W, y: ((90 - c.lat) / 180) * H });
+        const metricVal = usePlays ? (c.plays || 0) : (c.hours || 0);
+        const shareScale = 0.65 + (metricVal / maxMetric) * 0.85;
         c._px = p.x; c._py = p.y; c._pr = 26 * shareScale;
 
-        // 4 concentric translucent pulsing ripple rings
-        for (let ring = 0; ring < 4; ring++) {
-          const prog = ((phase * 0.35 + ring * 0.25 + idx * 0.12) % 1);
-          const rad = (10 + prog * 46) * shareScale;
-          const alpha = (1 - prog) * (hoveredCountry === c ? 0.42 : 0.28);
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
-          ctx.strokeStyle = hexToRgba(c.color, alpha);
-          ctx.lineWidth = hoveredCountry === c ? 1.8 : 1.25;
-          ctx.stroke();
+        const isDim = focusCountry && focusCountry !== c;
+        const mCol = c._monoColor || pal.accent;
+        if (!isDim) {
+          for (let ring = 0; ring < 3; ring++) {
+            const prog = ((phase * 0.32 + ring * 0.33 + idx * 0.14) % 1);
+            const rad = (10 + prog * 40) * shareScale;
+            const alpha = (1 - prog) * (focusCountry === c ? 0.44 : 0.24);
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+            ctx.strokeStyle = hexToRgba(mCol, alpha);
+            ctx.lineWidth = focusCountry === c ? 1.8 : 1.15;
+            ctx.stroke();
+          }
         }
 
-        // Direct 2-line typography beside each highlighted country
-        const customOffset = labelOffsets[c.country];
-        const lx = customOffset ? p.x + customOffset.dx : p.x + 14;
-        const ly = customOffset ? p.y + customOffset.dy : p.y - 6;
-        const align = customOffset ? customOffset.align : "left";
-        const collides = !customOffset && placedLabels.some(pl => Math.abs(pl.x - lx) < 76 && Math.abs(pl.y - ly) < 28);
-
-        if (hoveredCountry === c || !collides) {
-          placedLabels.push({ x: lx, y: ly });
-          ctx.save();
-          ctx.textAlign = align;
-          ctx.textBaseline = "middle";
-
-          // Line 1: Bold 13px Country Name with dark text halo
-          ctx.font = "700 13px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
-          ctx.lineWidth = 3;
-          ctx.strokeStyle = "rgba(9, 11, 16, 0.88)";
-          ctx.strokeText(c.country, lx, ly);
-          ctx.fillStyle = "#FFFFFF";
-          ctx.fillText(c.country, lx, ly);
-
-          // Line 2: Medium 11px Artist count
-          const subTxt = pluralize(c.artistCount, "artist");
-          ctx.font = "500 11px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
-          ctx.strokeText(subTxt, lx, ly + 14);
-          ctx.fillStyle = "rgba(255, 255, 255, 0.72)";
-          ctx.fillText(subTxt, lx, ly + 14);
-          ctx.restore();
+        // Only render clean callout pills for Top 3 non-colliding countries (or focused country)
+        const shouldTryLabel = focusCountry === c || (idx < 3 && this._atlasRegion === "world") || this._atlasRegion !== "world";
+        if (shouldTryLabel && p.x > 16 && p.x < W - 16 && p.y > 16 && p.y < H - 16) {
+          const lx = Math.min(W - 92, Math.max(12, p.x + 12));
+          const ly = Math.min(H - 36, Math.max(16, p.y - 24));
+          const lw = Math.max(66, c.country.length * 7.2 + 18);
+          const lh = 22;
+          if (focusCountry === c || !collidesBox(lx - 4, ly - 4, lw + 8, lh + 8)) {
+            placedBoxes.push({ x: lx, y: ly, w: lw, h: lh });
+            ctx.save();
+            ctx.fillStyle = pal.isLight ? "rgba(255, 255, 255, 0.92)" : "rgba(6, 7, 12, 0.88)";
+            ctx.strokeStyle = hexToRgba(mCol, 0.65);
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.roundRect(lx, ly, lw, lh, 999);
+            ctx.fill();
+            ctx.stroke();
+            ctx.font = "600 10.5px -apple-system, BlinkMacSystemFont, Inter, sans-serif";
+            ctx.fillStyle = pal.isLight ? "#0F172A" : "#FFFFFF";
+            ctx.textAlign = "left";
+            ctx.textBaseline = "middle";
+            ctx.fillText(c.country, lx + 9, ly + lh / 2 + 0.5);
+            ctx.restore();
+          }
         }
       });
     };
@@ -3222,111 +3459,130 @@ class BitChordPulseApp {
         this._originsAnimId = null;
         return;
       }
-      drawMap(activeHover, (now - startPhase) / 1000);
+      drawMap(activeHover || activeSelected, (now - startPhase) / 1000);
       this._originsAnimId = requestAnimationFrame(animateMap);
     };
     this._originsAnimId = requestAnimationFrame(animateMap);
 
-    const syncHighlight = (hit) => {
-      activeHover = hit;
-      drawMap(hit, (performance.now() - startPhase) / 1000);
+    const renderSpotlight = (c) => {
+      if (!spotlightEl) return;
+      if (!c) { spotlightEl.classList.add("hidden"); return; }
+      const leaderboard = this._lastArtistLeaderboard || [];
+      const topArtistsHtml = (c.topArtists || []).slice(0, 5).map(name => {
+        const matchA = leaderboard.find(a => a.name === name);
+        const hrs = matchA ? `${matchA.hours}h` : "";
+        const init = String(name).split(/\s+/).slice(0, 2).map(w => w[0] || "").join("").toUpperCase();
+        return `
+          <div class="atlas-spotlight-artist" data-spot-artist="${encodeURIComponent(name)}">
+            <div class="atlas-spotlight-avatar">${init}</div>
+            <span style="flex:1; font-size:12.5px; color:#fff; font-weight:600;">${name}</span>
+            <span style="font-size:11.5px; color:rgba(255,255,255,0.55); font-variant-numeric:tabular-nums;">${hrs}</span>
+          </div>
+        `;
+      }).join("");
+
+      spotlightEl.classList.remove("hidden");
+      spotlightEl.innerHTML = `
+        <div class="atlas-spotlight-title">
+          <span style="color:${c.color};">${c.country} · Top Artists</span>
+          <button id="btn-close-atlas-spot" style="background:none;border:none;color:rgba(255,255,255,0.5);cursor:pointer;font-size:11px;">Clear</button>
+        </div>
+        ${topArtistsHtml}
+      `;
+      spotlightEl.querySelector("#btn-close-atlas-spot").onclick = () => {
+        activeSelected = null;
+        renderSpotlight(null);
+        listEl?.querySelectorAll(".atlas-row").forEach(r => { r.classList.remove("active"); r.style.opacity = "1"; });
+      };
+      spotlightEl.querySelectorAll("[data-spot-artist]").forEach(el => {
+        el.onclick = () => {
+          const name = decodeURIComponent(el.getAttribute("data-spot-artist"));
+          const artist = leaderboard.find(x => x.name === name);
+          if (artist) this.openArtistDrawer(artist);
+        };
+      });
+    };
+
+    const syncHighlight = (hit, isClick = false) => {
+      if (isClick) {
+        activeSelected = activeSelected === hit ? null : hit;
+        renderSpotlight(activeSelected);
+      } else {
+        activeHover = hit;
+      }
+      const focus = activeHover || activeSelected;
       if (tooltipEl) {
-        if (hit) {
+        if (focus) {
           tooltipEl.classList.remove("hidden");
-          tooltipEl.innerHTML = `<strong>${hit.country}</strong> · ${hit.hours}h (${hit.percent}%)<br/><span>${hit.topArtists.join(", ")}</span>`;
+          tooltipEl.innerHTML = `<strong>${focus.country}</strong> · ${focus.hours}h (${focus.percent}%) · ${pluralize(focus.artistCount, "artist")}<br/><span>${focus.topArtists.slice(0, 3).join(", ")}</span>`;
         } else {
           tooltipEl.classList.add("hidden");
         }
       }
       if (listEl) {
-        listEl.querySelectorAll(".world-country-item").forEach(row => {
-          const isMatch = hit && row.dataset.country === hit.country;
-          row.style.background = isMatch ? "rgba(255,255,255,0.06)" : "";
-          row.style.borderColor = isMatch ? (hit.color || "rgba(255,255,255,0.20)") : "";
+        listEl.querySelectorAll(".atlas-row").forEach(row => {
+          const isMatch = focus && row.dataset.country === focus.country;
+          row.classList.toggle("active", Boolean(isMatch));
+          row.style.opacity = focus ? (isMatch ? "1" : "0.35") : "1";
         });
       }
     };
 
-    const handlePointer = (clientX, clientY) => {
+    if (regionPills) {
+      regionPills.querySelectorAll(".atlas-region-btn").forEach(btn => {
+        btn.classList.toggle("active", btn.dataset.region === this._atlasRegion);
+        btn.onclick = () => {
+          this._atlasRegion = btn.dataset.region;
+          regionPills.querySelectorAll(".atlas-region-btn").forEach(b => b.classList.toggle("active", b === btn));
+        };
+      });
+    }
+
+    const handlePointer = (clientX, clientY, isClick = false) => {
       const crect = canvas.getBoundingClientRect();
       const mx = clientX - crect.left;
       const my = clientY - crect.top;
       let hit = null;
       for (const c of geoCountries) {
-        if (Math.hypot((c._px || 0) - mx, (c._py || 0) - my) <= Math.max(24, c._pr || 24)) {
+        if (Math.hypot((c._px || 0) - mx, (c._py || 0) - my) <= Math.max(26, c._pr || 26)) {
           hit = c; break;
         }
       }
       canvas.style.cursor = hit ? "pointer" : "default";
-      syncHighlight(hit);
+      syncHighlight(hit, isClick);
     };
 
-    canvas.onmousemove = e => handlePointer(e.clientX, e.clientY);
-    canvas.onclick = e => handlePointer(e.clientX, e.clientY);
-    canvas.onmouseleave = () => syncHighlight(null);
-
-    if (chartCanvas && typeof Chart !== "undefined") {
-      if (this.charts.artistCountries) this.charts.artistCountries.destroy();
-      const topCountries = geoCountries.slice(0, 6);
-      const barCtx = chartCanvas.getContext("2d");
-      const barGradients = topCountries.map(c => {
-        const g = barCtx.createLinearGradient(0, 0, Math.max(240, chartCanvas.width || 320), 0);
-        const [c1, c2] = c.gradient || [c.color, c.color];
-        g.addColorStop(0, c1);
-        g.addColorStop(1, c2);
-        return g;
-      });
-      this.charts.artistCountries = new Chart(chartCanvas, {
-        type: "bar",
-        data: {
-          labels: topCountries.map(c => c.country),
-          datasets: [{
-            data: topCountries.map(c => c.hours),
-            backgroundColor: barGradients,
-            borderRadius: 8,
-            barThickness: 22
-          }]
-        },
-        options: {
-          indexAxis: "y",
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: {
-            legend: { display: false },
-            tooltip: {
-              backgroundColor: "#1c1c1e",
-              borderColor: "rgba(255, 255, 255, 0.15)",
-              borderWidth: 1,
-              callbacks: {
-                label: ctx => {
-                  const item = topCountries[ctx.dataIndex];
-                  return ` ${item.hours} hrs (${item.percent}%) · ${formatNumber(item.plays)} plays`;
-                }
-              }
-            }
-          },
-          scales: {
-            x: { beginAtZero: true, grid: { color: "rgba(255,255,255,0.04)" }, ticks: { color: "rgba(255,255,255,0.5)", callback: v => `${v}h` } },
-            y: { grid: { display: false }, ticks: { color: "#FFFFFF", font: { family: "Inter", size: 11, weight: "600" } } }
-          }
-        }
-      });
-    }
+    canvas.onmousemove = e => handlePointer(e.clientX, e.clientY, false);
+    canvas.onclick = e => handlePointer(e.clientX, e.clientY, true);
+    canvas.onmouseleave = () => syncHighlight(null, false);
 
     if (listEl) {
-      listEl.innerHTML = geoCountries.slice(0, 5).map(c => `
-        <div class="world-country-item" data-country="${c.country}" style="cursor:pointer; transition:background 0.2s, border-color 0.2s;">
-          <span class="world-country-left"><i style="background:${c.color};"></i><strong>${c.country}</strong></span>
-          <span class="world-country-right">${c.hours}h · ${c.percent}% · ${pluralize(c.artistCount, "artist")}</span>
-        </div>
-      `).join("");
+      const maxMetric = Math.max(1, ...geoCountries.map(c => usePlays ? (c.plays || 0) : (c.hours || 0)));
+      listEl.innerHTML = geoCountries.slice(0, 6).map(c => {
+        const [g1, g2] = c._monoGrad || [c._monoColor || pal.accent, pal.accentRose];
+        const metricVal = usePlays ? (c.plays || 0) : (c.hours || 0);
+        const pctWidth = Math.max(3, Math.round((metricVal / maxMetric) * 100));
+        return `
+          <div class="atlas-row" data-country="${c.country}">
+            <div class="atlas-row-top">
+              <span class="atlas-row-name"><i style="background:${g1};"></i>${c.country}</span>
+              <span class="atlas-row-stat">${usePlays ? `${formatNumber(c.plays)} plays · ${c.hours}h` : `${c.hours}h · ${c.percent}%`}</span>
+            </div>
+            <div class="atlas-row-bar"><span style="width:${pctWidth}%; background:linear-gradient(90deg, ${g1}, ${g2});"></span></div>
+            <div class="atlas-row-sub">
+              <span>${pluralize(c.artistCount, "artist")}</span>
+              <span>Led by ${c.topArtists?.[0] || "—"}</span>
+            </div>
+          </div>
+        `;
+      }).join("");
 
-      listEl.querySelectorAll(".world-country-item").forEach(row => {
+      listEl.querySelectorAll(".atlas-row").forEach(row => {
         const match = geoCountries.find(c => c.country === row.dataset.country);
         if (!match) return;
-        row.onmouseenter = () => syncHighlight(match);
-        row.onclick = () => syncHighlight(match);
-        row.onmouseleave = () => syncHighlight(null);
+        row.onmouseenter = () => syncHighlight(match, false);
+        row.onclick = () => syncHighlight(match, true);
+        row.onmouseleave = () => syncHighlight(null, false);
       });
     }
   }
@@ -4621,6 +4877,7 @@ class BitChordPulseApp {
     });
     const dataValues = daysEntries.map(e => Math.round((e[1].ms || 0) / 60000));
 
+    const pal = this.getThemePalette();
     this.charts.songDailyHistory = new Chart(canvas, {
       type: "bar",
       data: {
@@ -4628,7 +4885,9 @@ class BitChordPulseApp {
         datasets: [
           {
             data: dataValues.length > 0 ? dataValues : [0],
-            backgroundColor: "rgba(250, 36, 60, 0.8)",
+            backgroundColor: pal.isMulti
+              ? dataValues.map((_, i) => pal.multiPalette[i % pal.multiPalette.length])
+              : `rgba(${pal.accentRgb}, 0.82)`,
             borderRadius: 5
           }
         ]
@@ -4639,8 +4898,10 @@ class BitChordPulseApp {
         plugins: {
           legend: { display: false },
           tooltip: {
-            backgroundColor: "rgba(18, 18, 24, 0.94)",
-            borderColor: "rgba(255, 255, 255, 0.12)",
+            backgroundColor: pal.tooltipBg,
+            borderColor: pal.tooltipBorder,
+            titleColor: pal.tooltipTitle,
+            bodyColor: pal.tooltipBody,
             borderWidth: 1,
             callbacks: {
               label: ctx => ` ${ctx.parsed.y} mins played`
@@ -4650,11 +4911,11 @@ class BitChordPulseApp {
         scales: {
           x: {
             grid: { display: false },
-            ticks: { color: "rgba(255, 255, 255, 0.4)", font: { family: "Inter", size: 10 } }
+            ticks: { color: pal.tickColor, font: { family: "Inter", size: 10 } }
           },
           y: {
-            grid: { color: "rgba(255, 255, 255, 0.04)" },
-            ticks: { color: "rgba(255, 255, 255, 0.4)", font: { family: "Inter", size: 10 }, callback: v => `${v}m` }
+            grid: { color: pal.gridColor },
+            ticks: { color: pal.tickColor, font: { family: "Inter", size: 10 }, callback: v => `${v}m` }
           }
         }
       }
@@ -4753,6 +5014,7 @@ class BitChordPulseApp {
 
     if (this.charts.sonicWorlds) this.charts.sonicWorlds.destroy();
 
+    const pal = this.getThemePalette();
     this.charts.sonicWorlds = new Chart(canvas, {
       type: "doughnut",
       data: {
@@ -4760,8 +5022,10 @@ class BitChordPulseApp {
         datasets: [
           {
             data: culturalData.culturalDistribution.map(c => c.percent),
-            backgroundColor: culturalData.culturalDistribution.map(c => c.color),
-            borderColor: "#09090B",
+            backgroundColor: pal.isMulti
+              ? culturalData.culturalDistribution.map((_, i) => pal.multiPalette[i % pal.multiPalette.length])
+              : culturalData.culturalDistribution.map(c => c.color),
+            borderColor: pal.borderSurface,
             borderWidth: 3,
             cutout: "70%"
           }
@@ -4773,8 +5037,10 @@ class BitChordPulseApp {
         plugins: {
           legend: { display: false },
           tooltip: {
-            backgroundColor: "rgba(18, 18, 24, 0.94)",
-            borderColor: "rgba(255, 255, 255, 0.12)",
+            backgroundColor: pal.tooltipBg,
+            borderColor: pal.tooltipBorder,
+            titleColor: pal.tooltipTitle,
+            bodyColor: pal.tooltipBody,
             borderWidth: 1,
             callbacks: {
               label: ctx => ` ${ctx.label}: ${ctx.parsed}%`
@@ -4787,63 +5053,240 @@ class BitChordPulseApp {
 
  renderAudiophileEqChart(filtered = null) {
     const canvas = document.getElementById("chart-audiophile-eq");
+    const subEl = document.getElementById("discovery-evolution-sub");
+    const toggleEl = document.getElementById("discovery-mode-toggle");
+    const spotEl = document.getElementById("discovery-spotlight-strip");
     if (!canvas || typeof Chart === "undefined") return;
 
     if (this.charts.audiophileEq) this.charts.audiophileEq.destroy();
 
     const state = filtered || PulseAnalytics.filterState(this.masterState, this.currentTimeframe, false);
-    const monthlySummary = PulseAnalytics.computeMonthlyAndYearly(this.masterState, state).monthsSummary;
-    const seenTrackIds = new Set();
-    const labels = [];
-    const newPct = [];
-    const repeatPct = [];
+    const evo = PulseAnalytics.computeDiscoveryEvolution(this.masterState, state);
+    const months = evo.months || [];
+    const stats = evo.stats || {};
 
-    monthlySummary.forEach(m => {
-      labels.push(formatMonthLabel(m.month, "short", this.masterTimeMode === "yearly"));
-      const monthRows = (state.monthly || []).filter(x => x.month === m.month);
-      let newMs = 0, repMs = 0;
-      monthRows.forEach(r => {
-        if (!seenTrackIds.has(r.trackId)) {
-          seenTrackIds.add(r.trackId);
-          newMs += r.ms || 0;
-        } else {
-          repMs += r.ms || 0;
-        }
-      });
-      const tot = newMs + repMs;
-      if (tot > 0) {
-        newPct.push(Math.round((newMs / tot) * 100));
-        repeatPct.push(100 - Math.round((newMs / tot) * 100));
+    if (!this._discMode) this._discMode = "pct";
+
+    if (subEl) {
+      if (stats.peakDiscovery && stats.mostLoyal) {
+        const pkLbl = formatMonthLabel(stats.peakDiscovery.month, "short", false);
+        const pkPct = stats.peakDiscovery.newPct;
+        const mlLbl = formatMonthLabel(stats.mostLoyal.month, "short", false);
+        subEl.textContent = `Post-baseline avg: ${stats.avgNewPct}% new · Peak discovery: ${pkLbl} (${pkPct}%) · Most loyal: ${mlLbl} (${stats.mostLoyal.returningPct}%)`;
       } else {
-        newPct.push(0);
-        repeatPct.push(0);
+        subEl.textContent = "All-time canonical track fingerprinting across your archive";
       }
-    });
+    }
+
+    const labels = months.map(m => formatMonthLabel(m.month, "short", this.masterTimeMode === "yearly"));
+    const isTracksMode = this._discMode === "tracks";
+    const isPctMode = this._discMode === "pct";
+
+    const pal = this.getThemePalette();
+    const ctx2d = canvas.getContext("2d");
+    const makeVertGrad = (topHex, botHex, alpha = 1) => {
+      if (!ctx2d) return topHex;
+      const g = ctx2d.createLinearGradient(0, 0, 0, 280);
+      const toRgba = (hex, a) => {
+        const c = hex.replace("#", "");
+        const n = parseInt(c, 16);
+        return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+      };
+      g.addColorStop(0, toRgba(topHex, alpha));
+      g.addColorStop(1, toRgba(botHex, alpha));
+      return g;
+    };
+
+    const retFull = pal.isLight ? makeVertGrad("#94A3B8", "#64748B", 0.88) : makeVertGrad("#52525B", "#3F3F46", 0.94);
+    const retDim = pal.isLight ? makeVertGrad("#94A3B8", "#64748B", 0.28) : makeVertGrad("#52525B", "#3F3F46", 0.30);
+    const newFull = pal.isMulti ? makeVertGrad("#06B6D4", "#6366F1", 0.96) : makeVertGrad(pal.accentRose, pal.accent, 0.96);
+    const newDim = pal.isMulti ? makeVertGrad("#06B6D4", "#6366F1", 0.30) : makeVertGrad(pal.accentRose, pal.accent, 0.30);
+
+    const datasets = isTracksMode ? [
+      {
+        label: "New Discoveries",
+        data: months.map(m => m.uniqueNewCount),
+        backgroundColor: months.map(m => m.isBaseline ? newDim : newFull),
+        borderRadius: 6,
+        borderWidth: 1,
+        borderColor: pal.borderSurface
+      }
+    ] : [
+      {
+        label: "Returning Favorites",
+        data: months.map(m => isPctMode ? m.returningPct : m.returningPlays),
+        backgroundColor: months.map(m => m.isBaseline ? retDim : retFull),
+        borderRadius: 4,
+        borderSkipped: false,
+        borderWidth: 2,
+        borderColor: pal.borderSurface
+      },
+      {
+        label: "New Discoveries",
+        data: months.map(m => isPctMode ? m.newPct : m.newPlays),
+        backgroundColor: months.map(m => m.isBaseline ? newDim : newFull),
+        borderRadius: 4,
+        borderSkipped: false,
+        borderWidth: 2,
+        borderColor: pal.borderSurface
+      }
+    ];
+
+    const formatCompactDur = (ms) => {
+      const mins = Math.max(1, Math.round((ms || 0) / 60000));
+      if (mins < 60) return `${mins}m`;
+      const h = Math.floor(mins / 60);
+      const rm = mins % 60;
+      return rm > 0 ? `${h}h ${rm}m` : `${h}h`;
+    };
+
+    const renderSpotlight = (m) => {
+      if (!spotEl || !m) { spotEl?.classList.add("hidden"); return; }
+      // Strictly sorted most-played first (plays DESC, then ms DESC)
+      const list = [...(m.newTracks || [])]
+        .sort((a, b) => ((b.monthPlays || 0) - (a.monthPlays || 0)) || ((b.monthMs || 0) - (a.monthMs || 0)))
+        .slice(0, 8);
+
+      spotEl.classList.remove("hidden");
+      spotEl.innerHTML = `
+        <div class="disc-spot-header">
+          <div class="disc-spot-title-wrap">
+            <span class="disc-spot-title">Top New Discoveries · <strong>${formatMonthFull(m.month)}</strong>${m.isBaseline ? ` <span class="disc-baseline-tag">Baseline</span>` : ""}</span>
+            <span class="disc-count-pill">${pluralize(m.uniqueNewCount, "new song")}</span>
+          </div>
+          <span class="disc-spot-hint">Click any month bar to switch</span>
+        </div>
+        ${list.length === 0
+          ? `<div class="disc-empty-msg">No new discoveries recorded in ${formatMonthFull(m.month)}.</div>`
+          : `<div class="disc-spot-grid">
+              ${list.map((t, ti) => {
+                const art = artEngine.getTrackArtworkUrl(t, this.masterState?.artMap, null, { size: "thumb" }) || artEngine.fallbackSvgUri;
+                const rankStr = String(ti + 1).padStart(2, "0");
+                const durStr = formatCompactDur(t.monthMs);
+                const safeTitle = String(t.title || "").replace(/"/g, "&quot;");
+                const safeArtist = String(t.artist || "").replace(/"/g, "&quot;");
+                return `
+                  <div class="disc-spot-card">
+                    <span class="disc-spot-rank">${rankStr}</span>
+                    <div class="disc-spot-art-wrap" data-disc-play="${ti}" role="button" tabindex="0" aria-label="Play ${safeTitle}">
+                      <img class="disc-spot-art" src="${art}" alt="${safeTitle}" loading="lazy" onerror="this.onerror=null;this.src='${artEngine.fallbackSvgUri}'" />
+                      <span class="disc-art-play-overlay">${icon("play", 14)}</span>
+                    </div>
+                    <div class="disc-spot-meta">
+                      <div class="disc-spot-name" title="${safeTitle}">${t.title}</div>
+                      <div class="disc-spot-artist" title="${safeArtist}">${t.artist || "Unknown Artist"}</div>
+                    </div>
+                    <div class="disc-spot-stats">
+                      <div class="disc-spot-plays">${pluralize(t.monthPlays || 0, "play")}</div>
+                      <div class="disc-spot-dur">${durStr}</div>
+                    </div>
+                    <button class="disc-play-btn" type="button" data-disc-play="${ti}" aria-label="Play ${safeTitle}">${icon("play", 12)}</button>
+                  </div>
+                `;
+              }).join("")}
+            </div>`
+        }
+      `;
+
+      spotEl.querySelectorAll("[data-disc-play]").forEach(btn => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          const track = list[parseInt(btn.getAttribute("data-disc-play"), 10)];
+          if (track) pulsePlayer.playTrackPreview(track, this.masterState?.artMap);
+        };
+      });
+    };
+
+    // Default to most recent active post-baseline month
+    const defaultMonth = [...months].reverse().find(m => m.totalPlays > 0 && !m.isBaseline) || [...months].reverse().find(m => m.totalPlays > 0);
+    if (defaultMonth) renderSpotlight(defaultMonth);
+
+    if (toggleEl) {
+      toggleEl.querySelectorAll("[data-disc-mode]").forEach(btn => {
+        btn.classList.toggle("active", btn.getAttribute("data-disc-mode") === this._discMode);
+        btn.onclick = () => {
+          this._discMode = btn.getAttribute("data-disc-mode");
+          this.renderAudiophileEqChart(state);
+        };
+      });
+    }
 
     this.charts.audiophileEq = new Chart(canvas, {
       type: "bar",
-      data: {
-        labels,
-        datasets: [
-          { label: "New Discoveries", data: newPct, backgroundColor: "#FA243C", borderRadius: 4 },
-          { label: "Repeat Favorites", data: repeatPct, backgroundColor: "rgba(255, 255, 255, 0.18)", borderRadius: 4 }
-        ]
-      },
+      data: { labels, datasets },
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        onClick: (_, elements) => {
+          if (elements && elements[0]) {
+            const m = months[elements[0].index];
+            if (m) renderSpotlight(m);
+          }
+        },
         plugins: {
-          legend: { labels: { color: "rgba(255,255,255,0.7)", font: { family: "Inter", size: 11 } } },
+          legend: {
+            align: "end",
+            labels: {
+              usePointStyle: true,
+              pointStyle: "circle",
+              boxWidth: 7,
+              boxHeight: 7,
+              color: pal.labelColor,
+              font: { family: "Plus Jakarta Sans, Inter, sans-serif", size: 11.5, weight: "600" }
+            }
+          },
           tooltip: {
-            backgroundColor: "#1c1c1e",
-            borderColor: "rgba(255, 255, 255, 0.15)",
+            backgroundColor: pal.tooltipBg,
+            titleColor: pal.tooltipTitle,
+            bodyColor: pal.tooltipBody,
+            borderColor: pal.tooltipBorder,
             borderWidth: 1,
-            callbacks: { label: ctx => ` ${ctx.dataset.label}: ${ctx.parsed.y}%` }
+            cornerRadius: 10,
+            padding: 12,
+            titleFont: { family: "Plus Jakarta Sans, Inter, sans-serif", size: 12.5, weight: "700" },
+            bodyFont: { family: "Plus Jakarta Sans, Inter, sans-serif", size: 12, weight: "500" },
+            displayColors: true,
+            boxWidth: 8,
+            boxHeight: 8,
+            callbacks: {
+              title: items => {
+                const m = months[items[0]?.dataIndex];
+                if (!m) return "";
+                return `${formatMonthFull(m.month)}${m.isBaseline ? " · Baseline" : ""}`;
+              },
+              label: c => {
+                const m = months[c.dataIndex];
+                if (!m) return "";
+                if (isTracksMode) return ` New Discoveries: ${formatNumber(m.uniqueNewCount)} unique songs`;
+                if (c.dataset.label === "New Discoveries") {
+                  return ` New Discoveries: ${m.newPct}% (${formatNumber(m.newPlays)} plays)`;
+                }
+                return ` Returning Favorites: ${m.returningPct}% (${formatNumber(m.returningPlays)} plays)`;
+              },
+              afterBody: items => {
+                const m = months[items[0]?.dataIndex];
+                return m ? [` Unique new songs: ${formatNumber(m.uniqueNewCount)}`] : [];
+              }
+            }
           }
         },
         scales: {
-          x: { stacked: true, grid: { display: false }, ticks: { color: "rgba(255,255,255,0.5)", font: { size: 10 } } },
-          y: { stacked: true, beginAtZero: true, max: 100, grid: { color: "rgba(255,255,255,0.04)" }, ticks: { color: "rgba(255,255,255,0.4)", callback: v => `${v}%` } }
+          x: {
+            stacked: !isTracksMode,
+            grid: { display: false },
+            ticks: { color: pal.tickColor, font: { size: 10.5 }, maxRotation: 0, autoSkip: true }
+          },
+          y: {
+            stacked: !isTracksMode,
+            beginAtZero: true,
+            max: isPctMode ? 100 : undefined,
+            grid: { color: pal.gridColor },
+            ticks: {
+              color: pal.tickColor,
+              font: { size: 10.5 },
+              callback: v => isPctMode ? `${v}%` : formatNumber(v)
+            }
+          }
         }
       }
     });
@@ -4887,13 +5330,17 @@ class BitChordPulseApp {
 
     const pool = this._explorerArtist === "ALL"
       ? (songs?.topSongs || [])
-      : (filtered?.tracks || []).filter(t => t.primaryArtist === this._explorerArtist || (t.artists && t.artists.includes(this._explorerArtist))).sort((a, b) => (b.ms || 0) - (a.ms || 0));
+      : (filtered?.tracks || [])
+          .filter(t => t.primaryArtist === this._explorerArtist || (t.artists && t.artists.includes(this._explorerArtist)))
+          .sort((a, b) => PulseAnalytics.compareRank(a.ms, b.ms, a.plays, b.plays));
 
     const top5 = pool.slice(0, 5);
-    const maxPlays = Math.max(1, ...top5.map(t => t.plays || 1));
+    const usePlays = this.isPlaysRanked();
+    const maxMetric = Math.max(1, ...top5.map(t => usePlays ? (t.plays || 1) : (t.ms || 1)));
 
     barsEl.innerHTML = top5.map(t => {
-      const pct = Math.max(12, Math.round(((t.plays || 1) / maxPlays) * 100));
+      const val = usePlays ? (t.plays || 1) : (t.ms || 1);
+      const pct = Math.max(12, Math.round((val / maxMetric) * 100));
       const art = artEngine.getTrackArtworkUrl(t, this.masterState.artMap);
       const hrs = (t.ms / 3600000).toFixed(1);
       return `
@@ -4902,7 +5349,7 @@ class BitChordPulseApp {
           <div class="streamed-bar-body">
             <div class="streamed-bar-head">
               <span class="streamed-bar-title">${t.title}</span>
-              <span class="streamed-bar-meta">${formatNumber(t.plays)} plays · ${hrs}h</span>
+              <span class="streamed-bar-meta">${usePlays ? `${formatNumber(t.plays)} plays · ${hrs}h` : `${hrs}h · ${formatNumber(t.plays)} plays`}</span>
             </div>
             <div class="streamed-bar-track"><div class="streamed-bar-fill" style="width:${pct}%"></div></div>
           </div>
@@ -4929,13 +5376,20 @@ class BitChordPulseApp {
       this._selectedTasteGenre = dist[0].name;
     }
 
+    const pal = this.getThemePalette();
     if (this.charts.tasteDonut) this.charts.tasteDonut.destroy();
     if (typeof Chart !== "undefined") {
       this.charts.tasteDonut = new Chart(canvas, {
         type: "doughnut",
         data: {
           labels: dist.map(d => d.name),
-          datasets: [{ data: dist.map(d => d.percent), backgroundColor: dist.map(d => d.color), borderColor: "#09090B", borderWidth: 3, cutout: "68%" }]
+          datasets: [{
+            data: dist.map(d => d.percent),
+            backgroundColor: pal.isMulti ? dist.map((_, i) => pal.multiPalette[i % pal.multiPalette.length]) : dist.map(d => d.color),
+            borderColor: pal.borderSurface,
+            borderWidth: 3,
+            cutout: "68%"
+          }]
         },
         options: {
           responsive: true,
@@ -4948,7 +5402,14 @@ class BitChordPulseApp {
           },
           plugins: {
             legend: { display: false },
-            tooltip: { backgroundColor: "#1c1c1e", borderColor: "rgba(255,255,255,0.15)", borderWidth: 1, callbacks: { label: ctx => ` ${ctx.label}: ${ctx.parsed}%` } }
+            tooltip: {
+              backgroundColor: pal.tooltipBg,
+              borderColor: pal.tooltipBorder,
+              titleColor: pal.tooltipTitle,
+              bodyColor: pal.tooltipBody,
+              borderWidth: 1,
+              callbacks: { label: ctx => ` ${ctx.label}: ${ctx.parsed}%` }
+            }
           }
         }
       });
@@ -4970,7 +5431,7 @@ class BitChordPulseApp {
 
     const genreTracks = (filtered?.tracks || []).filter(t => PulseAnalytics.classifyCulturalWorld(t, this.masterState.artMap).name === this._selectedTasteGenre);
     const genreHrs = (genreTracks.reduce((s, t) => s + (t.ms || 0), 0) / 3600000).toFixed(0);
-    const top5Covers = [...genreTracks].sort((a, b) => (b.ms || 0) - (a.ms || 0)).slice(0, 5);
+    const top5Covers = [...genreTracks].sort((a, b) => PulseAnalytics.compareRank(a.ms, b.ms, a.plays, b.plays)).slice(0, 5);
 
     drillEl.innerHTML = `
       <div class="taste-drilldown-head">
@@ -5018,46 +5479,13 @@ class BitChordPulseApp {
     if (btn) btn.onclick = () => document.getElementById("btn-sidebar-replay")?.click();
   }
 
- loadDemoArchive() {
-    const demoTracks = [
-      { id: "demo1", title: "Until I Found You", artist: "Stephen Sanchez", primaryArtist: "Stephen Sanchez", artists: ["Stephen Sanchez"], album: "Angel Face", ms: 14400000, plays: 82, last: new Date("2026-11-04T22:15:00Z").getTime(), days: { "2026-10-20": { ms: 3600000, plays: 20 }, "2026-11-01": { ms: 5400000, plays: 31 }, "2026-11-04": { ms: 5400000, plays: 31 } } },
-      { id: "demo2", title: "Agar Tum Saath Ho", artist: "Arijit Singh, Alka Yagnik", primaryArtist: "Arijit Singh", artists: ["Arijit Singh", "Alka Yagnik"], album: "Tamasha", ms: 12600000, plays: 56, last: new Date("2026-11-05T01:30:00Z").getTime(), days: { "2026-10-21": { ms: 4200000, plays: 18 }, "2026-11-02": { ms: 4200000, plays: 19 }, "2026-11-05": { ms: 4200000, plays: 19 } } },
-      { id: "demo3", title: "Idol", artist: "YOASOBI", primaryArtist: "YOASOBI", artists: ["YOASOBI"], album: "THE BOOK 3", ms: 9900000, plays: 48, last: new Date("2026-11-03T18:45:00Z").getTime(), days: { "2026-10-22": { ms: 3300000, plays: 16 }, "2026-11-03": { ms: 6600000, plays: 32 } } },
-      { id: "demo4", title: "The Night We Met", artist: "Lord Huron", primaryArtist: "Lord Huron", artists: ["Lord Huron"], album: "Strange Trails", ms: 8400000, plays: 41, last: new Date("2026-11-04T23:40:00Z").getTime(), days: { "2026-10-25": { ms: 4200000, plays: 20 }, "2026-11-04": { ms: 4200000, plays: 21 } } },
-      { id: "demo5", title: "Kun Faya Kun", artist: "A.R. Rahman, Javed Ali, Mohit Chauhan", primaryArtist: "A.R. Rahman", artists: ["A.R. Rahman", "Javed Ali", "Mohit Chauhan"], album: "Rockstar", ms: 7200000, plays: 29, last: new Date("2026-11-05T02:10:00Z").getTime(), days: { "2026-10-28": { ms: 3600000, plays: 14 }, "2026-11-05": { ms: 3600000, plays: 15 } } }
-    ];
-
-    const demoMonthly = [];
-    demoTracks.forEach(t => {
-      const octDays = {};
-      const novDays = {};
-      let octMs = 0, octPlays = 0, novMs = 0, novPlays = 0;
-      for (const [d, v] of Object.entries(t.days)) {
-        if (d.startsWith("2026-10")) { octDays[d] = v; octMs += v.ms; octPlays += v.plays; }
-        if (d.startsWith("2026-11")) { novDays[d] = v; novMs += v.ms; novPlays += v.plays; }
-      }
-      if (octMs > 0) demoMonthly.push({ month: "2026-10", trackId: t.id, ms: octMs, plays: octPlays, days: octDays, last: t.last });
-      if (novMs > 0) demoMonthly.push({ month: "2026-11", trackId: t.id, ms: novMs, plays: novPlays, days: novDays, last: t.last });
-    });
-
-    const dayLedger = {};
-    demoTracks.forEach(t => {
-      for (const [d, v] of Object.entries(t.days)) {
-        if (!dayLedger[d]) dayLedger[d] = { ms: 0, plays: 0 };
-        dayLedger[d].ms += v.ms;
-        dayLedger[d].plays += v.plays;
-      }
-    });
-
+  loadDemoArchive() {
+    if (!this.masterState?.isDemo && this.masterState) {
+      this._savedRealMasterState = this.masterState;
+    }
     this.masterState = {
-      tracks: demoTracks,
-      monthly: demoMonthly,
-      dayLedger,
+      ...generateDemoArchiveState(),
       monthLedger: {},
-      searchHistory: [],
-      artMap: {},
-      portraitMap: {},
-      watermark: "demo-2026-11-05",
       settings: {},
       audiophile: {}
     };
@@ -5066,9 +5494,30 @@ class BitChordPulseApp {
     document.getElementById("initial-empty-dropzone")?.classList.add("hidden");
     document.getElementById("main-tab-content-area")?.classList.remove("hidden");
     document.getElementById("demo-mode-banner")?.classList.remove("hidden");
-    this.loadAppWithMasterState();
-    this.showToast("Demo Archive Loaded", "Explore all tabs or launch Replay '26 Story!", "success");
- }
+
+    this.extractDatesAndMonths();
+    this.renderApplication();
+
+    // Pre-warm top 10 demo album covers immediately for crisp pop-in-free rendering
+    (this.masterState.tracks || []).slice(0, 10).forEach(t => {
+      try { artEngine.getTrackArtworkUrl(t, this.masterState.artMap, null, { size: "hd" }); } catch (_) {}
+    });
+
+    this.showToast("Demo Archive Loaded", "Exploring 2025–2026 showcase archive in memory.", "success");
+  }
+
+  exitDemoArchive() {
+    document.getElementById("demo-mode-banner")?.classList.add("hidden");
+    if (this._savedRealMasterState) {
+      this.masterState = this._savedRealMasterState;
+      this._savedRealMasterState = null;
+      PulseAnalytics.clearFilterCache();
+      this.extractDatesAndMonths();
+      this.renderApplication();
+    } else {
+      this.loadDatabase();
+    }
+  }
 
  /**
    * =========================================================================
@@ -5188,6 +5637,8 @@ class BitChordPulseApp {
     };
     const sidebarReplayBtn = document.getElementById("btn-sidebar-replay");
     if (sidebarReplayBtn) sidebarReplayBtn.onclick = triggerReplay;
+    const desktopReplayBtn = document.getElementById("btn-desktop-replay");
+    if (desktopReplayBtn) desktopReplayBtn.onclick = triggerReplay;
     const mobileReplayBtn = document.getElementById("btn-mobile-replay");
     if (mobileReplayBtn) mobileReplayBtn.onclick = triggerReplay;
 
@@ -5198,10 +5649,514 @@ class BitChordPulseApp {
       };
     }
 
+    // Cloud & Google Drive Sync Bottom Sheet (Client ID configured in js/gdrive-sync.js)
+    const cloudModal = document.getElementById("cloud-sync-modal");
+    const mobileSyncBtn = document.getElementById("btn-mobile-sync");
+    const desktopSyncBtn = document.getElementById("btn-desktop-cloud-sync");
+    const closeCloudBtn = document.getElementById("btn-close-cloud-sync");
+    const loginBtn = document.getElementById("btn-gdrive-login");
+    const folderPickerWrap = document.getElementById("gdrive-folder-picker-wrap");
+    const folderListEl = document.getElementById("gdrive-folder-list");
+    const linkedLabelEl = document.getElementById("gdrive-linked-folder-label");
+    const autoSyncChk = document.getElementById("gdrive-autosync-toggle");
+    const lastSyncedEl = document.getElementById("gdrive-last-synced");
+    const progressEl = document.getElementById("gdrive-progress-msg");
+    const syncDot = document.getElementById("mobile-sync-dot");
+
+    const refreshCloudUI = () => {
+      const cfg = gdriveSync.config || {};
+      if (autoSyncChk) autoSyncChk.checked = Boolean(cfg.autoSync);
+      if (linkedLabelEl) {
+        linkedLabelEl.textContent = cfg.folderName || (cfg.folderId ? `Folder linked` : "No folder selected");
+      }
+      if (loginBtn) {
+        loginBtn.textContent = gdriveSync.hasValidToken() ? "Switch Folder" : "Sign in with Google";
+      }
+      if (lastSyncedEl) {
+        lastSyncedEl.textContent = cfg.lastSynced
+          ? `Last synced: ${new Date(cfg.lastSynced).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`
+          : "Never synced";
+      }
+      if (syncDot) syncDot.classList.toggle("connected", gdriveSync.isConfigured());
+    };
+    refreshCloudUI();
+
+    const setCloudMsg = (msg, isError = false) => {
+      if (!progressEl) return;
+      progressEl.classList.remove("hidden");
+      progressEl.style.color = isError ? "#F43F5E" : "#2DD4BF";
+      progressEl.textContent = msg;
+    };
+
+    const loadFolderPicker = async () => {
+      try {
+        setCloudMsg("Signing in to Google Drive...");
+        await gdriveSync.ensureToken(true);
+        setCloudMsg("Loading your Drive folders...");
+        const folders = await gdriveSync.listFolders();
+        if (folderPickerWrap) folderPickerWrap.classList.remove("hidden");
+        if (folderListEl) {
+          if (folders.length === 0) {
+            folderListEl.innerHTML = `<div style="font-size:11.5px; color:rgba(255,255,255,0.55); padding:6px;">No folders found. Click "New Folder" to create one.</div>`;
+          } else {
+            folderListEl.innerHTML = folders.map(f => {
+              const active = f.id === gdriveSync.config.folderId;
+              return `<button class="btn-cloud-secondary" data-drive-folder-id="${f.id}" data-drive-folder-name="${String(f.name || "Folder").replace(/"/g, "&quot;")}" style="text-align:left; display:flex; justify-content:space-between; align-items:center; width:100%; ${active ? "border-color:#F43F5E; background:rgba(244,63,94,0.12);" : ""}"><span>${f.name}</span>${active ? `<span style="font-size:10px; color:#FB7185;">Selected</span>` : ""}</button>`;
+            }).join("");
+            folderListEl.querySelectorAll("[data-drive-folder-id]").forEach(btn => {
+              btn.onclick = () => {
+                const fid = btn.getAttribute("data-drive-folder-id");
+                const fname = btn.getAttribute("data-drive-folder-name");
+                gdriveSync.saveConfig({ folderId: fid, folderName: fname });
+                refreshCloudUI();
+                setCloudMsg(`Selected folder: ${fname}`);
+                folderListEl.querySelectorAll("[data-drive-folder-id]").forEach(b => {
+                  const isAct = b === btn;
+                  b.style.borderColor = isAct ? "#F43F5E" : "";
+                  b.style.background = isAct ? "rgba(244,63,94,0.12)" : "";
+                });
+              };
+            });
+          }
+        }
+        refreshCloudUI();
+        setCloudMsg("Pick a folder above, then click Sync Now.");
+      } catch (err) {
+        setCloudMsg(err?.message || "Google sign-in failed", true);
+      }
+    };
+
+    const runDriveSync = async () => {
+      try {
+        setCloudMsg("Checking Drive...");
+        await gdriveSync.syncFolder({
+          onProgress: msg => setCloudMsg(msg),
+          isLocalEmpty: !this.masterState?.tracks?.length,
+          localWatermark: this.masterState?.lastUpdated || "",
+          getMasterSnapshot: async () => this.masterState,
+          onMergeJson: async (json, fileName) => {
+            const blob = new Blob([JSON.stringify(json)], { type: "application/json" });
+            const file = new File([blob], fileName, { type: "application/json" });
+            await this.handleFileIngest(file);
+          }
+        });
+        refreshCloudUI();
+      } catch (err) {
+        setCloudMsg(err?.message || "Sync failed", true);
+      }
+    };
+
+    const openCloudSheet = () => {
+      if (progressEl) { progressEl.classList.add("hidden"); progressEl.textContent = ""; }
+      refreshCloudUI();
+      cloudModal?.classList.remove("hidden");
+    };
+    if (mobileSyncBtn) mobileSyncBtn.onclick = openCloudSheet;
+    if (desktopSyncBtn) desktopSyncBtn.onclick = openCloudSheet;
+    if (loginBtn) loginBtn.onclick = loadFolderPicker;
+    if (closeCloudBtn && cloudModal) closeCloudBtn.onclick = () => cloudModal.classList.add("hidden");
+    cloudModal?.addEventListener("click", e => {
+      if (e.target === cloudModal) cloudModal.classList.add("hidden");
+    });
+
+    autoSyncChk?.addEventListener("change", () => {
+      gdriveSync.saveConfig({ autoSync: Boolean(autoSyncChk.checked) });
+    });
+    document.getElementById("btn-sheet-upload-local")?.addEventListener("click", () => {
+      document.getElementById("global-file-input")?.click();
+    });
+    document.getElementById("btn-sheet-open-db")?.addEventListener("click", () => {
+      cloudModal?.classList.add("hidden");
+      document.getElementById("btn-sidebar-db")?.click();
+    });
+    document.getElementById("btn-gdrive-create-folder")?.addEventListener("click", async () => {
+      if (!gdriveSync.hasValidToken()) {
+        setCloudMsg("Please sign in with Google first.", true);
+        return;
+      }
+      try {
+        setCloudMsg("Creating MuStats Backups folder...");
+        const folder = await gdriveSync.createBackupFolder("MuStats Backups");
+        refreshCloudUI();
+        setCloudMsg(`Created & linked folder: ${folder.name || "MuStats Backups"}`);
+      } catch (err) {
+        setCloudMsg(err?.message || "Could not create folder", true);
+      }
+    });
+    document.getElementById("btn-gdrive-sync-now")?.addEventListener("click", () => {
+      if (!gdriveSync.hasValidToken()) {
+        setCloudMsg("Please sign in with Google first.", true);
+        return;
+      }
+      if (!gdriveSync.config.folderId) {
+        setCloudMsg("Please choose or create a Drive folder first.", true);
+        return;
+      }
+      runDriveSync();
+    });
+
+    // Shared Hierarchical Calendar Picker (Custom Range & Daily)
+    const calTrigger = document.getElementById("custom-range-trigger");
+    const dayCalBtn = document.getElementById("global-day-cal-btn");
+    const calPopover = document.getElementById("custom-range-popover");
+    const calMonthBtn = document.getElementById("custom-cal-month-label");
+    const calPrev = document.getElementById("custom-cal-prev");
+    const calNext = document.getElementById("custom-cal-next");
+
+    const openUnifiedCal = (mode, anchorIso) => {
+      if (!calPopover) return;
+      this._calMode = mode;
+      this._calLevel = "days";
+      this._pendingRangeStart = null;
+      if (anchorIso) {
+        const dt = new Date(anchorIso + "T00:00:00");
+        if (!isNaN(dt.getTime())) {
+          this._calViewYear = dt.getFullYear();
+          this._calViewMonth = dt.getMonth();
+        }
+      }
+      calPopover.classList.remove("hidden");
+      this.renderCustomRangeCalendar();
+    };
+
+    calTrigger?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (!calPopover) return;
+      if (!calPopover.classList.contains("hidden") && this._calMode === "range") {
+        calPopover.classList.add("hidden");
+        calTrigger.setAttribute("aria-expanded", "false");
+      } else {
+        openUnifiedCal("range", this.customRangeEnd);
+        calTrigger.setAttribute("aria-expanded", "true");
+      }
+    });
+    dayCalBtn?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openUnifiedCal("single", this.selectedDayDate || this.availableDays?.[this.availableDays.length - 1]);
+    });
+    calMonthBtn?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this._calLevel = this._calLevel === "days" ? "months" : (this._calLevel === "months" ? "years" : "days");
+      this.renderCustomRangeCalendar();
+    });
+    calPrev?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      let y = this._calViewYear ?? new Date().getFullYear();
+      let m = this._calViewMonth ?? new Date().getMonth();
+      if (this._calLevel === "years") y -= 12;
+      else if (this._calLevel === "months") y -= 1;
+      else { m -= 1; if (m < 0) { m = 11; y -= 1; } }
+      this._calViewYear = y;
+      this._calViewMonth = m;
+      this.renderCustomRangeCalendar();
+    });
+    calNext?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      let y = this._calViewYear ?? new Date().getFullYear();
+      let m = this._calViewMonth ?? new Date().getMonth();
+      if (this._calLevel === "years") y += 12;
+      else if (this._calLevel === "months") y += 1;
+      else { m += 1; if (m > 11) { m = 0; y += 1; } }
+      this._calViewYear = y;
+      this._calViewMonth = m;
+      this.renderCustomRangeCalendar();
+    });
+    document.addEventListener("click", (e) => {
+      if (calPopover && !calPopover.classList.contains("hidden")) {
+        if (!calPopover.contains(e.target) && !calTrigger?.contains(e.target) && !dayCalBtn?.contains(e.target)) {
+          calPopover.classList.add("hidden");
+          calTrigger?.setAttribute("aria-expanded", "false");
+          this._pendingRangeStart = null;
+        }
+      }
+    });
+
     const exploreDemoBtn = document.getElementById("btn-explore-demo");
     if (exploreDemoBtn) {
       exploreDemoBtn.onclick = () => this.loadDemoArchive();
     }
+
+    // Unified Multi-Source Importer (YT Music | Spotify | Apple Music)
+    const ytmModal = document.getElementById("ytmusic-import-modal");
+    const ytmSheet = document.getElementById("ytm-import-sheet");
+    const ytmCloseBtn = document.getElementById("btn-close-ytm-modal");
+    const ytmDropzone = document.getElementById("ytm-dropzone");
+    const ytmFileInput = document.getElementById("ytm-file-input");
+    const ytmFiltersRow = document.getElementById("ytm-filters-row");
+    const ytmStrictChk = document.getElementById("ytm-opt-strict");
+    const ytmMvChk = document.getElementById("ytm-opt-mv");
+    const ytmErrBox = document.getElementById("ytm-error-box");
+    const ytmProgWrap = document.getElementById("ytm-progress-wrap");
+    const ytmProgFill = document.getElementById("ytm-progress-fill");
+    const ytmProgPct = document.getElementById("ytm-progress-pct");
+    const ytmProgLbl = document.getElementById("ytm-progress-label");
+    const ytmAuditCard = document.getElementById("ytm-audit-card");
+    const ytmConfirmBtn = document.getElementById("ytm-btn-confirm");
+    const ytmCancelBtn = document.getElementById("ytm-btn-cancel");
+
+    const SOURCE_PROFILES = {
+      ytmusic: {
+        themeCls: "",
+        title: "Import from YouTube Music",
+        sub: "Client-side converter for Google Takeout watch history",
+        guideHeading: "How to Export from Google Takeout",
+        portalLabel: "Open Google Takeout",
+        portalUrl: "https://takeout.google.com/",
+        accept: ".json,.html,.htm,application/json,text/html",
+        multiple: false,
+        dropTitle: "Drop <code>watch-history.json</code> here or tap to browse",
+        dropSub: "Supports JSON &amp; HTML exports up to 60MB+",
+        iconSvg: `<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#FF0000"/><circle cx="12" cy="12" r="6.4" fill="none" stroke="#FFFFFF" stroke-width="1.3"/><polygon points="10.2,8.8 16.2,12 10.2,15.2" fill="#FFFFFF"/></svg>`,
+        steps: [
+          `<strong>Open Google Takeout:</strong> Sign in at <code>takeout.google.com</code> with your YT Music account.`,
+          `<strong>Select YouTube Only:</strong> Click <strong>Deselect all</strong>, scroll down, and check <strong>YouTube and YouTube Music</strong>.`,
+          `<strong>Select History Only:</strong> Click <strong>All YouTube data included</strong> → <strong>Deselect all</strong> → check only <strong>history</strong>.`,
+          `<strong>Switch Format to JSON:</strong> Click <strong>Multiple formats</strong> → <strong>History</strong> → change HTML to <strong>JSON</strong> → <strong>OK</strong>.`,
+          `<strong>Create &amp; Download:</strong> Click <strong>Next step</strong> → <strong>Create export</strong>, download the archive, and unzip it.`,
+          `<strong>Upload Below:</strong> Open <code>Takeout / YouTube and YouTube Music / history /</code> and select <code>watch-history.json</code>.`
+        ]
+      },
+      spotify: {
+        themeCls: "theme-spotify",
+        title: "Import from Spotify",
+        sub: "Client-side converter for Spotify Account Data &amp; Extended History",
+        guideHeading: "How to Export from Spotify Privacy",
+        portalLabel: "Open Spotify Privacy",
+        portalUrl: "https://www.spotify.com/account/privacy/",
+        accept: ".json,application/json",
+        multiple: true,
+        dropTitle: "Drop <code>StreamingHistory_music_*.json</code> or <code>Streaming_History_Audio_*.json</code>",
+        dropSub: "Supports selecting multiple JSON files at once · strips podcasts automatically",
+        iconSvg: `<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#1DB954"/><path d="M6.8 9.6c3.4-1 7.6-.8 10.7.7M7.6 12.7c2.8-.8 6.2-.6 8.8.6M8.4 15.6c2.2-.6 4.9-.5 7 .5" fill="none" stroke="#0B0B0E" stroke-width="1.8" stroke-linecap="round"/></svg>`,
+        steps: [
+          `<strong>Open Spotify Privacy:</strong> Visit <code>spotify.com/account/privacy</code> and sign in.`,
+          `<strong>Choose Data Package:</strong> Request <strong>Account data</strong> (last 1 year, fast) or <strong>Extended streaming history</strong> (lifetime).`,
+          `<strong>Confirm Email:</strong> Open Spotify's confirmation email and click <strong>Confirm request</strong>.`,
+          `<strong>Download &amp; Unzip:</strong> When ready, download <code>my_spotify_data.zip</code> and extract the folder.`,
+          `<strong>Locate History JSON:</strong> Find <code>StreamingHistory_music_0.json</code> (or <code>Streaming_History_Audio_*.json</code>).`,
+          `<strong>Upload Below:</strong> Select one or multiple music JSON files here (podcasts are filtered out automatically).`
+        ]
+      },
+      apple: {
+        themeCls: "theme-apple",
+        title: "Import from Apple Music",
+        sub: "Client-side converter for Apple Privacy Play Activity CSV",
+        guideHeading: "How to Export from Apple Privacy",
+        portalLabel: "Open Apple Privacy",
+        portalUrl: "https://privacy.apple.com/",
+        accept: ".csv,text/csv",
+        multiple: false,
+        dropTitle: "Drop <code>Apple Music Play Activity.csv</code> here or tap to browse",
+        dropSub: "Also supports Apple Music - Play History Daily Tracks.csv",
+        iconSvg: `<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="6" fill="#FA243C"/><path d="M9.5 16.5V8.6l7.5-1.5v7.9" fill="none" stroke="#FFFFFF" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><circle cx="7.8" cy="16.5" r="2" fill="#FFFFFF"/><circle cx="15.3" cy="15" r="2" fill="#FFFFFF"/></svg>`,
+        steps: [
+          `<strong>Open Apple Privacy:</strong> Go to <code>privacy.apple.com</code> and sign in with your Apple Account.`,
+          `<strong>Request Copy:</strong> Select <strong>Request a copy of your data</strong>.`,
+          `<strong>Check Media Services:</strong> Select <strong>Apple Media Services information</strong> and click <strong>Continue</strong>.`,
+          `<strong>Download &amp; Unzip:</strong> When Apple emails you, download and unzip <code>Apple_Media_Services.zip</code>.`,
+          `<strong>Open Activity Folder:</strong> Navigate into <code>Apple Music Activity /</code>.`,
+          `<strong>Upload Below:</strong> Select <code>Apple Music Play Activity.csv</code> (UTC offsets &amp; skips are normalized locally).`
+        ]
+      }
+    };
+
+    let activeSource = "ytmusic";
+    let activeFiles = null;
+    let activeImportResult = null;
+
+    const resetImportModal = () => {
+      activeFiles = null;
+      activeImportResult = null;
+      ytmErrBox?.classList.add("hidden");
+      ytmProgWrap?.classList.add("hidden");
+      ytmAuditCard?.classList.add("hidden");
+      if (ytmFileInput) ytmFileInput.value = "";
+    };
+
+    const openSourceModal = (sourceKey = "ytmusic") => {
+      const prof = SOURCE_PROFILES[sourceKey] || SOURCE_PROFILES.ytmusic;
+      activeSource = sourceKey;
+      cloudModal?.classList.add("hidden");
+      resetImportModal();
+
+      if (ytmSheet) {
+        ytmSheet.classList.remove("theme-spotify", "theme-apple");
+        if (prof.themeCls) ytmSheet.classList.add(prof.themeCls);
+      }
+      const iconEl = document.getElementById("ytm-modal-icon");
+      if (iconEl) iconEl.innerHTML = prof.iconSvg;
+      const titleEl = document.getElementById("ytm-modal-title");
+      if (titleEl) titleEl.textContent = prof.title;
+      const subEl = document.getElementById("ytm-modal-sub");
+      if (subEl) subEl.innerHTML = prof.sub;
+      const gHead = document.getElementById("ytm-guide-heading");
+      if (gHead) gHead.textContent = prof.guideHeading;
+      const pLink = document.getElementById("ytm-portal-link");
+      if (pLink) pLink.href = prof.portalUrl;
+      const pLbl = document.getElementById("ytm-portal-label");
+      if (pLbl) pLbl.textContent = prof.portalLabel;
+      const stepsEl = document.getElementById("ytm-steps-list");
+      if (stepsEl) {
+        stepsEl.innerHTML = prof.steps.map((txt, idx) =>
+          `<li><span class="ytm-step-num">${idx + 1}</span><div>${txt}</div></li>`
+        ).join("");
+      }
+      ytmFiltersRow?.classList.toggle("hidden", sourceKey !== "ytmusic");
+      if (ytmFileInput) {
+        ytmFileInput.accept = prof.accept;
+        ytmFileInput.multiple = Boolean(prof.multiple);
+      }
+      const dTitle = document.getElementById("ytm-drop-title");
+      if (dTitle) dTitle.innerHTML = prof.dropTitle;
+      const dSub = document.getElementById("ytm-drop-sub");
+      if (dSub) dSub.innerHTML = prof.dropSub;
+
+      ytmModal?.classList.remove("hidden");
+    };
+
+    const closeYtmModal = () => {
+      ytmModal?.classList.add("hidden");
+      resetImportModal();
+    };
+
+    document.getElementById("btn-sheet-ytm-import")?.addEventListener("click", () => openSourceModal("ytmusic"));
+    document.getElementById("btn-welcome-ytm")?.addEventListener("click", () => openSourceModal("ytmusic"));
+    document.getElementById("btn-sheet-spotify-import")?.addEventListener("click", () => openSourceModal("spotify"));
+    document.getElementById("btn-welcome-spotify")?.addEventListener("click", () => openSourceModal("spotify"));
+    document.getElementById("btn-sheet-apple-import")?.addEventListener("click", () => openSourceModal("apple"));
+    document.getElementById("btn-welcome-apple")?.addEventListener("click", () => openSourceModal("apple"));
+
+    ytmCloseBtn?.addEventListener("click", closeYtmModal);
+    ytmCancelBtn?.addEventListener("click", closeYtmModal);
+    ytmModal?.addEventListener("click", e => {
+      if (e.target === ytmModal) closeYtmModal();
+    });
+
+    const runSourceParse = async (fileList) => {
+      const files = Array.from(fileList || []).filter(Boolean);
+      if (!files.length) return;
+      activeFiles = files;
+      activeImportResult = null;
+      ytmErrBox?.classList.add("hidden");
+      ytmAuditCard?.classList.add("hidden");
+      ytmProgWrap?.classList.remove("hidden");
+      if (ytmProgFill) ytmProgFill.style.width = "4%";
+      if (ytmProgPct) ytmProgPct.textContent = "0%";
+      if (ytmProgLbl) ytmProgLbl.textContent = `Scanning ${files[0].name}${files.length > 1 ? ` (+${files.length - 1} files)` : ""}…`;
+
+      const onProg = ({ pct }) => {
+        if (ytmProgFill) ytmProgFill.style.width = `${Math.max(4, pct)}%`;
+        if (ytmProgPct) ytmProgPct.textContent = `${pct}%`;
+      };
+
+      try {
+        let res;
+        if (activeSource === "spotify") {
+          res = await parseAndConvertSpotifyExport(files, { fileName: files[0].name }, onProg);
+        } else if (activeSource === "apple") {
+          res = await parseAndConvertAppleMusicCsv(files[0], { fileName: files[0].name }, onProg);
+        } else {
+          res = await parseAndConvertYouTubeTakeout(
+            files[0],
+            {
+              strictMusicOnly: ytmStrictChk ? ytmStrictChk.checked : true,
+              includeMusicVideos: ytmMvChk ? ytmMvChk.checked : false,
+              artMap: this.masterState?.artMap || {},
+              fileName: files[0].name
+            },
+            onProg
+          );
+          res.source = "YouTube Music";
+        }
+
+        activeImportResult = res;
+        ytmProgWrap?.classList.add("hidden");
+
+        document.getElementById("ytm-stat-scanned").textContent = formatNumber(res.totalRaw);
+        document.getElementById("ytm-stat-filtered").textContent = formatNumber(res.filteredOutCount);
+        document.getElementById("ytm-stat-ready").textContent = formatNumber(res.validPlaysCount);
+        document.getElementById("ytm-audit-summary-line").textContent =
+          `${pluralize(res.validPlaysCount, "play")} · ${pluralize(res.uniqueSongsCount, "unique song")} · ${res.dateRangeLabel}`;
+
+        const prevList = document.getElementById("ytm-preview-list");
+        if (prevList) {
+          if (res.topPreviewTracks.length === 0) {
+            prevList.innerHTML = `<div style="font-size:12px; color:rgba(255,255,255,0.55); padding:6px 0;">No music plays matched. Double-check the uploaded file format.</div>`;
+          } else {
+            prevList.innerHTML = res.topPreviewTracks.map(tr => `
+              <div class="ytm-preview-row">
+                <img class="ytm-preview-art" src="${tr.art}" alt="" onerror="this.onerror=null;this.src='${artEngine.fallbackSvgUri}'" />
+                <div class="ytm-preview-meta">
+                  <div class="ytm-preview-title" title="${String(tr.title || "").replace(/"/g, "&quot;")}">${tr.title}</div>
+                  <div class="ytm-preview-artist">${tr.artist}</div>
+                </div>
+                <span class="ytm-preview-plays">${pluralize(tr.plays, "play")}</span>
+              </div>
+            `).join("");
+          }
+        }
+
+        if (ytmConfirmBtn) {
+          ytmConfirmBtn.disabled = res.validPlaysCount === 0;
+          ytmConfirmBtn.style.opacity = res.validPlaysCount === 0 ? "0.45" : "1";
+          ytmConfirmBtn.textContent = `Import ${formatNumber(res.validPlaysCount)} Music Plays into MuStats`;
+        }
+        ytmAuditCard?.classList.remove("hidden");
+      } catch (err) {
+        ytmProgWrap?.classList.add("hidden");
+        if (ytmErrBox) {
+          ytmErrBox.textContent = err?.message || "Failed to parse export file.";
+          ytmErrBox.classList.remove("hidden");
+        }
+      }
+    };
+
+    if (ytmDropzone && ytmFileInput) {
+      ytmDropzone.addEventListener("click", () => ytmFileInput.click());
+      ytmDropzone.addEventListener("keydown", e => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); ytmFileInput.click(); }
+      });
+      ytmDropzone.addEventListener("dragover", e => { e.preventDefault(); ytmDropzone.classList.add("drag-hover"); });
+      ytmDropzone.addEventListener("dragleave", () => ytmDropzone.classList.remove("drag-hover"));
+      ytmDropzone.addEventListener("drop", e => {
+        e.preventDefault();
+        e.stopPropagation();
+        ytmDropzone.classList.remove("drag-hover");
+        if (e.dataTransfer?.files?.length) runSourceParse(e.dataTransfer.files);
+      });
+      ytmFileInput.addEventListener("change", e => {
+        if (e.target.files?.length) runSourceParse(e.target.files);
+      });
+    }
+
+    [ytmStrictChk, ytmMvChk].forEach(chk => {
+      chk?.addEventListener("change", () => {
+        if (activeFiles && activeSource === "ytmusic") runSourceParse(activeFiles);
+      });
+    });
+
+    ytmConfirmBtn?.addEventListener("click", async () => {
+      if (!activeImportResult || activeImportResult.validPlaysCount === 0) return;
+      ytmConfirmBtn.disabled = true;
+      ytmConfirmBtn.textContent = "Merging into IndexedDB…";
+      try {
+        PulseAnalytics.clearFilterCache();
+        const diff = await pulseDB.syncExternalMusicImport(activeImportResult);
+        closeYtmModal();
+        await this.loadDatabase();
+        this.triggerSyncCelebration(diff);
+        if (gdriveSync.isConfigured() && gdriveSync.hasValidToken() && this.masterState) {
+          gdriveSync.pushMasterCopy(this.masterState).catch(() => {});
+        }
+      } catch (err) {
+        ytmConfirmBtn.disabled = false;
+        ytmConfirmBtn.textContent = `Import ${formatNumber(activeImportResult.validPlaysCount)} Music Plays into MuStats`;
+        if (ytmErrBox) {
+          ytmErrBox.textContent = err?.message || "Import failed.";
+          ytmErrBox.classList.remove("hidden");
+        }
+      }
+    });
 
     // 7. Update Backup buttons
     const fileInput = document.getElementById("global-file-input");
@@ -5313,6 +6268,222 @@ class BitChordPulseApp {
         }
       };
     }
+
+    // 13. Profile, Theme & Data Settings Modal
+    this.initSettingsModal();
+ }
+
+ initSettingsModal() {
+    const modal = document.getElementById("settings-modal");
+    const closeBtn = document.getElementById("btn-close-settings");
+    const doneBtn = document.getElementById("btn-settings-done");
+    const resetBtn = document.getElementById("btn-settings-reset");
+
+    const openTriggers = [
+      document.getElementById("btn-sidebar-settings"),
+      document.getElementById("btn-desktop-settings"),
+      document.getElementById("btn-mobile-settings")
+    ].filter(Boolean);
+
+    const tabBtns = document.querySelectorAll("#settings-tabs-bar .settings-tab-btn");
+    const panels = {
+      profile: document.getElementById("settings-panel-profile"),
+      theme: document.getElementById("settings-panel-theme"),
+      data: document.getElementById("settings-panel-data")
+    };
+
+    const nameIn = document.getElementById("set-profile-name");
+    const ageIn = document.getElementById("set-profile-age");
+    const genreIn = document.getElementById("set-profile-genre");
+    const bioIn = document.getElementById("set-profile-bio");
+    const prevAvatar = document.getElementById("set-preview-avatar");
+    const prevName = document.getElementById("set-preview-name");
+    const prevMeta = document.getElementById("set-preview-meta");
+
+    const modeBtns = document.querySelectorAll("#settings-panel-theme [data-theme-mode]");
+    const swatchBtns = document.querySelectorAll("#settings-swatch-grid [data-accent-id]");
+    const customColorIn = document.getElementById("set-theme-custom-color");
+    const customPreview = document.getElementById("set-custom-swatch-preview");
+    const accentLbl = document.getElementById("set-accent-active-label");
+
+    const rankBtns = document.querySelectorAll("#settings-panel-data [data-rank-by]");
+    const creditBtns = document.querySelectorAll("#settings-panel-data [data-credit-mode]");
+    const chk24h = document.getElementById("set-data-24h");
+    const chkMerge = document.getElementById("set-data-merge");
+    const chkPartials = document.getElementById("set-data-exclude-partials");
+    const chkReduced = document.getElementById("set-data-reduced-motion");
+
+    const switchSettingsTab = (tabKey) => {
+      tabBtns.forEach(b => b.classList.toggle("active", b.getAttribute("data-settings-tab") === tabKey));
+      Object.entries(panels).forEach(([k, el]) => {
+        if (!el) return;
+        el.classList.toggle("hidden", k !== tabKey);
+        el.classList.toggle("active", k === tabKey);
+      });
+    };
+
+    const syncModalFields = () => {
+      const s = settingsManager.get();
+      const p = s.profile || {};
+      const t = s.theme || {};
+      const d = s.data || {};
+
+      if (nameIn) nameIn.value = p.name || "";
+      if (ageIn) ageIn.value = p.age || "";
+      if (genreIn) genreIn.value = p.favoriteGenre || "";
+      if (bioIn) bioIn.value = p.bio || "";
+
+      const cleanName = (p.name || "").trim();
+      if (prevAvatar) prevAvatar.textContent = cleanName ? cleanName.slice(0, 1).toUpperCase() : "M";
+      if (prevName) prevName.textContent = cleanName || "MuStats Listener";
+      if (prevMeta) {
+        const metaParts = [];
+        if (p.age) metaParts.push(`Age ${p.age}`);
+        if (p.favoriteGenre) metaParts.push(p.favoriteGenre);
+        if (p.bio) metaParts.push(p.bio);
+        prevMeta.textContent = metaParts.length ? metaParts.join(" · ") : "Personalize your observatory & Replay story";
+      }
+
+      modeBtns.forEach(b => b.classList.toggle("active", b.getAttribute("data-theme-mode") === (t.mode || "dark")));
+      swatchBtns.forEach(b => b.classList.toggle("active", b.getAttribute("data-accent-id") === (t.accent || "crimson")));
+      if (customColorIn && t.customColor) customColorIn.value = t.customColor;
+      if (customPreview && t.customColor) customPreview.style.background = t.customColor;
+      if (accentLbl) {
+        const found = ACCENT_PRESETS.find(a => a.id === t.accent);
+        accentLbl.textContent = found ? found.label : "Custom Color";
+      }
+
+      rankBtns.forEach(b => b.classList.toggle("active", b.getAttribute("data-rank-by") === (d.rankBy || "hours")));
+      creditBtns.forEach(b => b.classList.toggle("active", b.getAttribute("data-credit-mode") === (d.creditMode || "primary")));
+      if (chk24h) chk24h.checked = d.timeFormat === "24h";
+      if (chkMerge) chkMerge.checked = Boolean(d.mergeDuplicates);
+      if (chkPartials) chkPartials.checked = Boolean(d.excludePartials);
+      if (chkReduced) chkReduced.checked = Boolean(d.reducedMotion);
+    };
+
+    const applyAndRerender = (syncSortControls = false) => {
+      this.syncAnalyticsPreferences();
+      this.syncProfileUI();
+      if (syncSortControls) {
+        const isPlays = this.isPlaysRanked();
+        this.monthMetric = isPlays ? "plays" : "hours";
+        this.librarySortBy = isPlays ? "plays-desc" : "hours-desc";
+        const metricBtn = document.getElementById("btn-toggle-month-metric");
+        if (metricBtn) metricBtn.textContent = `Metric: ${isPlays ? "Plays" : "Hours"}`;
+        const sortLbl = document.getElementById("sort-selected-label");
+        if (sortLbl) sortLbl.textContent = isPlays ? "Play Count (High → Low)" : "Most Listened (Hours)";
+      }
+      if (this.masterState && this.masterState.tracks?.length > 0) {
+        this.renderApplication();
+      }
+    };
+
+    openTriggers.forEach(btn => {
+      btn.addEventListener("click", () => {
+        syncModalFields();
+        switchSettingsTab("profile");
+        modal?.classList.remove("hidden");
+      });
+    });
+
+    closeBtn?.addEventListener("click", () => modal?.classList.add("hidden"));
+    doneBtn?.addEventListener("click", () => modal?.classList.add("hidden"));
+    modal?.addEventListener("click", e => {
+      if (e.target === modal) modal.classList.add("hidden");
+    });
+
+    tabBtns.forEach(btn => {
+      btn.addEventListener("click", () => switchSettingsTab(btn.getAttribute("data-settings-tab")));
+    });
+
+    // Profile live updates
+    const handleProfileInput = () => {
+      settingsManager.update({
+        profile: {
+          name: nameIn ? nameIn.value.slice(0, 40) : "",
+          age: ageIn ? ageIn.value.slice(0, 3) : "",
+          favoriteGenre: genreIn ? genreIn.value.slice(0, 60) : "",
+          bio: bioIn ? bioIn.value.slice(0, 100) : ""
+        }
+      });
+      syncModalFields();
+      this.syncProfileUI();
+    };
+    [nameIn, ageIn, genreIn, bioIn].forEach(el => el?.addEventListener("input", handleProfileInput));
+
+    // Theme mode (Dark / Light)
+    modeBtns.forEach(btn => {
+      btn.addEventListener("click", () => {
+        settingsManager.update({ theme: { mode: btn.getAttribute("data-theme-mode") } });
+        syncModalFields();
+        applyAndRerender(false);
+      });
+    });
+
+    // Theme accent swatches + Custom + Multicolored
+    swatchBtns.forEach(btn => {
+      btn.addEventListener("click", (e) => {
+        const id = btn.getAttribute("data-accent-id");
+        if (id === "custom" && e.target !== customColorIn) {
+          customColorIn?.click();
+        }
+        settingsManager.update({ theme: { accent: id } });
+        syncModalFields();
+        applyAndRerender(false);
+      });
+    });
+
+    customColorIn?.addEventListener("input", () => {
+      settingsManager.update({ theme: { accent: "custom", customColor: customColorIn.value } });
+      syncModalFields();
+      applyAndRerender(false);
+    });
+
+    // Data & Ranking Preferences
+    rankBtns.forEach(btn => {
+      btn.addEventListener("click", () => {
+        settingsManager.update({ data: { rankBy: btn.getAttribute("data-rank-by") } });
+        syncModalFields();
+        applyAndRerender(true);
+      });
+    });
+
+    creditBtns.forEach(btn => {
+      btn.addEventListener("click", () => {
+        settingsManager.update({ data: { creditMode: btn.getAttribute("data-credit-mode") } });
+        syncModalFields();
+        applyAndRerender(false);
+      });
+    });
+
+    chk24h?.addEventListener("change", () => {
+      settingsManager.update({ data: { timeFormat: chk24h.checked ? "24h" : "12h" } });
+      applyAndRerender(false);
+    });
+
+    chkMerge?.addEventListener("change", () => {
+      settingsManager.update({ data: { mergeDuplicates: Boolean(chkMerge.checked) } });
+      applyAndRerender(false);
+    });
+
+    chkPartials?.addEventListener("change", () => {
+      settingsManager.update({ data: { excludePartials: Boolean(chkPartials.checked) } });
+      applyAndRerender(false);
+    });
+
+    chkReduced?.addEventListener("change", () => {
+      settingsManager.update({ data: { reducedMotion: Boolean(chkReduced.checked) } });
+      applyAndRerender(false);
+    });
+
+    resetBtn?.addEventListener("click", () => {
+      settingsManager.reset();
+      syncModalFields();
+      applyAndRerender(true);
+      this.showToast("Settings Reset", "Restored default Dark Crimson & Hours ranking", "info");
+    });
+
+    syncModalFields();
  }
 
  switchAppTab(targetTab) {
@@ -5406,15 +6577,19 @@ class BitChordPulseApp {
     const tbody = document.getElementById("db-history-tbody");
     if (!tbody || !this.masterState) return;
 
-    tbody.innerHTML = (this.masterState.syncHistory || []).map(h => `
+    tbody.innerHTML = (this.masterState.syncHistory || []).map(h => {
+      const badgeCls = h.source === "YouTube Music" ? "ytm" : (h.source === "Spotify" ? "sp" : (h.source === "Apple Music" ? "am" : ""));
+      const badgeHtml = badgeCls ? `<span class="sync-src-badge ${badgeCls}">${h.source}</span>` : "";
+      return `
       <tr style="border-bottom: 1px solid rgba(255,255,255,0.04);">
         <td style="padding:8px 12px;">${new Date(h.uploadedAt).toLocaleDateString()}</td>
-        <td style="padding:8px 12px; max-width:140px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${h.fileName}</td>
+        <td style="padding:8px 12px; max-width:160px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${h.fileName}${badgeHtml}</td>
         <td style="padding:8px 12px; color:var(--accent-crimson);">+${Math.round(h.deltaMsAdded / 60000)}m</td>
         <td style="padding:8px 12px;">+${h.deltaPlaysAdded}</td>
         <td style="padding:8px 12px; font-weight:700;">${h.totalHours}h</td>
       </tr>
-    `).join("");
+    `;
+    }).join("");
  }
 
  renderEmptyState(isEmpty) {
@@ -5493,7 +6668,143 @@ class BitChordPulseApp {
     return formatMonthLabel(monthStr, "short", false);
  }
 
- formatDateShort(dateStr) {
+  renderCustomRangeCalendar() {
+    const grid = document.getElementById("custom-cal-grid");
+    const label = document.getElementById("custom-cal-month-label");
+    const weekdays = document.getElementById("custom-cal-weekdays");
+    const hint = document.getElementById("custom-cal-hint");
+    if (!grid || !label) return;
+
+    const level = this._calLevel || "days"; // 'days' | 'months' | 'years'
+    const mode = this._calMode || "range";   // 'range' | 'single'
+    const y = this._calViewYear ?? new Date().getFullYear();
+    const m = this._calViewMonth ?? new Date().getMonth();
+    const activeDaySet = new Set(this.availableDays || []);
+    const activeMonthSet = new Set((this.availableDays || []).map(d => d.slice(0, 7)));
+    const activeYearSet = new Set((this.availableDays || []).map(d => d.slice(0, 4)));
+
+    if (weekdays) weekdays.classList.toggle("hidden", level !== "days");
+
+    if (level === "years") {
+      const startY = Math.floor(y / 12) * 12;
+      label.textContent = `${startY} – ${startY + 11}`;
+      grid.className = "custom-cal-grid-3x4";
+      let html = "";
+      for (let yr = startY; yr < startY + 12; yr++) {
+        const isCur = yr === y;
+        const hasD = activeYearSet.has(String(yr));
+        html += `<button type="button" class="cal-tile ${isCur ? "active" : ""} ${hasD ? "has-data" : "no-data"}" data-cal-year="${yr}">${yr}</button>`;
+      }
+      grid.innerHTML = html;
+      if (hint) hint.textContent = "Tap a year to view months";
+      grid.querySelectorAll("[data-cal-year]").forEach(btn => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          this._calViewYear = parseInt(btn.getAttribute("data-cal-year"), 10);
+          this._calLevel = "months";
+          this.renderCustomRangeCalendar();
+        };
+      });
+      return;
+    }
+
+    if (level === "months") {
+      label.textContent = `${y}`;
+      grid.className = "custom-cal-grid-3x4";
+      const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+      grid.innerHTML = months.map((name, idx) => {
+        const ym = `${y}-${String(idx + 1).padStart(2, "0")}`;
+        const isCur = idx === m;
+        const hasD = activeMonthSet.has(ym);
+        return `<button type="button" class="cal-tile ${isCur ? "active" : ""} ${hasD ? "has-data" : "no-data"}" data-cal-month="${idx}">${name}</button>`;
+      }).join("");
+      if (hint) hint.textContent = "Tap a month, or tap year above for decade";
+      grid.querySelectorAll("[data-cal-month]").forEach(btn => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          this._calViewMonth = parseInt(btn.getAttribute("data-cal-month"), 10);
+          this._calLevel = "days";
+          this.renderCustomRangeCalendar();
+        };
+      });
+      return;
+    }
+
+    // Days view
+    grid.className = "custom-cal-grid";
+    const first = new Date(y, m, 1);
+    const startWeekday = first.getDay();
+    const daysInMonth = new Date(y, m + 1, 0).getDate();
+    label.textContent = first.toLocaleDateString("en-US", { month: "long", year: "numeric" });
+
+    const pStart = mode === "single"
+      ? (this.selectedDayDate || "")
+      : (this._pendingRangeStart || this.customRangeStart || "");
+    const pEnd = mode === "single"
+      ? ""
+      : (this._pendingRangeStart ? "" : (this.customRangeEnd || ""));
+
+    if (hint) {
+      if (mode === "single") {
+        hint.textContent = "Tap month title to zoom out · tap a day to jump";
+      } else {
+        hint.textContent = this._pendingRangeStart
+          ? `Start: ${this.formatDateShort(this._pendingRangeStart)} — tap an end date`
+          : "Tap month title to zoom out · pick start & end";
+      }
+    }
+
+    let cells = "";
+    for (let i = 0; i < startWeekday; i++) {
+      cells += `<span class="cal-day cal-empty"></span>`;
+    }
+    for (let d = 1; d <= daysInMonth; d++) {
+      const iso = `${y}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      const isStart = iso === pStart;
+      const isEnd = Boolean(pEnd && iso === pEnd);
+      const inRange = Boolean(pStart && pEnd && iso > pStart && iso < pEnd);
+      const hasData = activeDaySet.has(iso);
+      const cls = [
+        "cal-day",
+        isStart ? "range-start" : "",
+        isEnd ? "range-end" : "",
+        inRange ? "in-range" : "",
+        hasData ? "has-data" : "no-data"
+      ].filter(Boolean).join(" ");
+      cells += `<button type="button" class="${cls}" data-cal-iso="${iso}">${d}</button>`;
+    }
+    grid.innerHTML = cells;
+
+    grid.querySelectorAll("[data-cal-iso]").forEach(btn => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const iso = btn.getAttribute("data-cal-iso");
+        if (mode === "single") {
+          this.selectedDayDate = iso;
+          const dayLbl = document.getElementById("global-day-cal-label");
+          if (dayLbl) dayLbl.textContent = this.formatDateShort(iso);
+          document.getElementById("custom-range-popover")?.classList.add("hidden");
+          this.setMasterTimeMode("daily");
+          return;
+        }
+        if (!this._pendingRangeStart) {
+          this._pendingRangeStart = iso;
+          this.renderCustomRangeCalendar();
+        } else {
+          const a = this._pendingRangeStart;
+          const b = iso;
+          this._pendingRangeStart = null;
+          this.customRangeStart = a <= b ? a : b;
+          this.customRangeEnd = a <= b ? b : a;
+          document.getElementById("custom-range-popover")?.classList.add("hidden");
+          document.getElementById("custom-range-trigger")?.setAttribute("aria-expanded", "false");
+          this.setMasterTimeMode("custom");
+        }
+      };
+    });
+  }
+
+  formatDateShort(dateStr) {
     if (!dateStr) return "";
     const parts = dateStr.split("-");
     const d = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));

@@ -70,8 +70,15 @@ export function formatDateCompact(dateStr) {
   return new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" }).format(d);
 }
 
+let _timeFormat = "12h";
+
+export function setTimeFormatPreference(fmt) {
+  _timeFormat = fmt === "24h" ? "24h" : "12h";
+}
+
 export function formatHour12(hour24) {
   const h = ((Number(hour24) || 0) % 24 + 24) % 24;
+  if (_timeFormat === "24h") return `${String(h).padStart(2, "0")}:00`;
   if (h === 0) return "12 AM";
   if (h === 12) return "12 PM";
   return h < 12 ? `${h} AM` : `${h - 12} PM`;

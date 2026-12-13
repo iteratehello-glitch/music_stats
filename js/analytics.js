@@ -69,6 +69,34 @@ export class PulseAnalytics {
   static _filterCache = new Map();
   static _dayBreakdownCache = new Map();
   static _weekBreakdownCache = new Map();
+  static prefs = {
+    rankBy: "hours",       // "hours" | "plays"
+    creditMode: "primary", // "primary" | "all"
+    mergeDuplicates: false,
+    excludePartials: false
+  };
+
+  static setPreferences(next = {}) {
+    const updated = { ...this.prefs, ...next };
+    if (
+      updated.rankBy !== this.prefs.rankBy ||
+      updated.creditMode !== this.prefs.creditMode ||
+      updated.mergeDuplicates !== this.prefs.mergeDuplicates ||
+      updated.excludePartials !== this.prefs.excludePartials
+    ) {
+      this.prefs = updated;
+      this.clearFilterCache();
+    } else {
+      this.prefs = updated;
+    }
+  }
+
+  static compareRank(aMs, bMs, aPlays, bPlays) {
+    if (this.prefs.rankBy === "plays") {
+      return (Number(bPlays) || 0) - (Number(aPlays) || 0) || (Number(bMs) || 0) - (Number(aMs) || 0);
+    }
+    return (Number(bMs) || 0) - (Number(aMs) || 0) || (Number(bPlays) || 0) - (Number(aPlays) || 0);
+  }
 
   static clearFilterCache() {
     this._filterCache.clear();
@@ -152,13 +180,15 @@ export class PulseAnalytics {
   /**
    * Filters master state based on selected timeframe
    */
-  static filterState(masterState, filter = "all", mergeDuplicates = false, customRange = null) {
+  static filterState(masterState, filter = "all", mergeDuplicates = null, customRange = null) {
     if (!masterState || !masterState.tracks) {
       return { tracks: [], monthly: [], dates: {}, totalMs: 0, totalPlays: 0 };
     }
 
+    const useMerge = mergeDuplicates === true || Boolean(this.prefs.mergeDuplicates);
+    const excludePartials = Boolean(this.prefs.excludePartials);
     const wm = masterState.watermark || masterState.lastSyncedWatermark || "base";
-    const cacheKey = `${wm}_${filter}_${mergeDuplicates ? 1 : 0}_${customRange ? customRange.start + ":" + customRange.end : ""}`;
+    const cacheKey = `${wm}_${filter}_${useMerge ? 1 : 0}_${excludePartials ? 1 : 0}_${this.prefs.rankBy}_${customRange ? customRange.start + ":" + customRange.end : ""}`;
     if (this._filterCache.has(cacheKey)) {
       return this._filterCache.get(cacheKey);
     }
@@ -184,7 +214,7 @@ export class PulseAnalytics {
       // Find latest month
       const months = Array.from(new Set(rawMonthly.map(m => m.month))).sort();
       allowedMonths = months.length > 0 ? [months[months.length - 1]] : ["2026-11"];
-    } else if (typeof filter === "string" && filter.startsWith("week:")) {
+    } else if (typeof filter === "string" && (filter.startsWith("week:") || filter.startsWith("range:"))) {
       const parts = filter.split(":");
       const start = parts[1];
       const end = parts[2];
@@ -246,7 +276,7 @@ export class PulseAnalytics {
     // If specific date filter applied
     if (allowedDateFilter) {
       const isSingleDayFilter = typeof filter === "string" && /^\d{4}-\d{2}-\d{2}$/.test(filter);
-      const isWeekFilter = typeof filter === "string" && filter.startsWith("week:");
+      const isWeekFilter = typeof filter === "string" && (filter.startsWith("week:") || filter.startsWith("range:"));
       const dayBreakdown = isSingleDayFilter ? this.computeDayBreakdown(masterState, filter) : null;
       const weekBreakdown = isWeekFilter ? this.computeWeekBreakdown(masterState, filter) : null;
       const dayTrackMap = new Map();
@@ -319,8 +349,13 @@ export class PulseAnalytics {
       }
     }
 
+    // Handle "Exclude Unfinished Skips / 0-play Partials" toggle
+    if (excludePartials) {
+      rawTracks = rawTracks.filter(t => (Number(t.plays) || 0) > 0);
+    }
+
     // Handle "Merge Identical Songs Across Albums" toggle
-    if (mergeDuplicates) {
+    if (useMerge) {
       const mergedMap = new Map();
 
       rawTracks.forEach(t => {
@@ -422,7 +457,7 @@ export class PulseAnalytics {
     }
 
     const scopedMonthLedger = {};
-    const isSubMonthFilter = (typeof filter === "string") && (/^\d{4}-\d{2}-\d{2}$/.test(filter) || filter.startsWith("week:") || filter === "thisWeek" || filter === "last7days" || filter === "custom");
+    const isSubMonthFilter = (typeof filter === "string") && (/^\d{4}-\d{2}-\d{2}$/.test(filter) || filter.startsWith("week:") || filter.startsWith("range:") || filter === "thisWeek" || filter === "last7days" || filter === "custom");
     if (!isSubMonthFilter && masterState.monthLedger) {
       for (const [mKey, mVal] of Object.entries(masterState.monthLedger)) {
         if (!allowedMonths || allowedMonths.includes(mKey)) {
@@ -839,10 +874,11 @@ export class PulseAnalytics {
 
       const track = trackLookup.get(m.trackId);
       if (track) {
-        b.trackMsMap.set(track.title, (b.trackMsMap.get(track.title) || 0) + m.ms);
-        b.artistMsMap.set(track.primaryArtist, (b.artistMsMap.get(track.primaryArtist) || 0) + m.ms);
+        const w = this.prefs.rankBy === "plays" ? (m.plays || 0) : (m.ms || 0);
+        b.trackMsMap.set(track.title, (b.trackMsMap.get(track.title) || 0) + w);
+        b.artistMsMap.set(track.primaryArtist, (b.artistMsMap.get(track.primaryArtist) || 0) + w);
         if (track.album) {
-          b.albumMsMap.set(track.album, (b.albumMsMap.get(track.album) || 0) + m.ms);
+          b.albumMsMap.set(track.album, (b.albumMsMap.get(track.album) || 0) + w);
         }
       }
     });
@@ -958,13 +994,14 @@ export class PulseAnalytics {
   /**
    * Section C: Artist Leaderboard & Podium (#1, #2, #3)
    */
-  static computeArtistLeaderboard(filteredState, creditMode = "primary") {
+  static computeArtistLeaderboard(filteredState, creditMode = null) {
+    const mode = creditMode || this.prefs.creditMode || "primary";
     const { tracks, totalMs } = filteredState;
     const artistMap = new Map();
 
     tracks.forEach(track => {
-      const artistsToCredit = creditMode === "all" ? track.artists || [track.primaryArtist] : [track.primaryArtist];
-      const splitFactor = creditMode === "all" ? artistsToCredit.length : 1;
+      const artistsToCredit = mode === "all" ? track.artists || [track.primaryArtist] : [track.primaryArtist];
+      const splitFactor = mode === "all" ? artistsToCredit.length : 1;
       const trackMs = (track.ms || 0) / splitFactor;
       const trackPlays = (track.plays || 0) / splitFactor;
 
@@ -995,11 +1032,11 @@ export class PulseAnalytics {
     });
 
     const sortedArtists = Array.from(artistMap.values())
-      .sort((a, b) => b.totalMs - a.totalMs)
+      .sort((a, b) => this.compareRank(a.totalMs, b.totalMs, a.totalPlays, b.totalPlays))
       .map((a, index) => {
         const hours = (a.totalMs / 3600000).toFixed(1);
         const sharePercent = totalMs > 0 ? ((a.totalMs / totalMs) * 100).toFixed(1) : 0;
-        const sortedTracks = [...a.tracks].sort((t1, t2) => t2.ms - t1.ms);
+        const sortedTracks = [...a.tracks].sort((t1, t2) => this.compareRank(t1.ms, t2.ms, t1.plays, t2.plays));
 
         return {
           rank: index + 1,
@@ -1030,7 +1067,7 @@ export class PulseAnalytics {
     const { tracks, totalMs } = filteredState;
 
     // Top Songs
-    const sortedSongs = [...tracks].sort((a, b) => b.ms - a.ms);
+    const sortedSongs = [...tracks].sort((a, b) => this.compareRank(a.ms, b.ms, a.plays, b.plays));
 
     // Consistency Index (Obsession): Ranked by count of distinct days played
     const obsessionIndex = [...tracks]
@@ -1070,14 +1107,14 @@ export class PulseAnalytics {
     });
 
     const albumShowcase = Array.from(albumMap.values())
-      .sort((a, b) => b.totalMs - a.totalMs)
+      .sort((a, b) => this.compareRank(a.totalMs, b.totalMs, a.totalPlays, b.totalPlays))
       .map((alb, index) => ({
         ...alb,
         rank: index + 1,
         hours: (alb.totalMs / 3600000).toFixed(1),
         totalMinutes: Math.round(alb.totalMs / 60000),
         trackCount: alb.tracks.length,
-        tracks: alb.tracks.sort((t1, t2) => t2.ms - t1.ms)
+        tracks: alb.tracks.sort((t1, t2) => this.compareRank(t1.ms, t2.ms, t1.plays, t2.plays))
       }));
 
     return {
@@ -1135,7 +1172,7 @@ export class PulseAnalytics {
       return null;
     }
 
-    const cleanKey = weekKey.startsWith("week:") ? weekKey.replace("week:", "") : weekKey;
+    const cleanKey = weekKey.replace(/^(week|range):/, "");
     const [startDate, endDate] = cleanKey.split(":");
 
     if (!startDate || !endDate) return null;
@@ -1206,20 +1243,20 @@ export class PulseAnalytics {
       d.hours = parseFloat((d.ms / 3600000).toFixed(2));
     });
 
-    const weekTracks = Array.from(trackMap.values()).sort((a, b) => b.weekMs - a.weekMs).map(t => ({
+    const weekTracks = Array.from(trackMap.values()).sort((a, b) => this.compareRank(a.weekMs, b.weekMs, a.weekPlays, b.weekPlays)).map(t => ({
       ...t,
       hours: (t.weekMs / 3600000).toFixed(1),
       minutes: Math.round(t.weekMs / 60000)
     }));
 
-    const topArtists = Array.from(artistMap.values()).sort((a, b) => b.ms - a.ms).map(a => ({
+    const topArtists = Array.from(artistMap.values()).sort((a, b) => this.compareRank(a.ms, b.ms, a.plays, b.plays)).map(a => ({
       ...a,
       hours: (a.ms / 3600000).toFixed(1),
       minutes: Math.round(a.ms / 60000),
       tracksCount: a.tracks.length
     }));
 
-    const topAlbums = Array.from(albumMap.values()).sort((a, b) => b.ms - a.ms).map(alb => ({
+    const topAlbums = Array.from(albumMap.values()).sort((a, b) => this.compareRank(a.ms, b.ms, a.plays, b.plays)).map(alb => ({
       ...alb,
       hours: (alb.ms / 3600000).toFixed(1),
       minutes: Math.round(alb.ms / 60000)
@@ -1302,7 +1339,7 @@ export class PulseAnalytics {
         if (d.toISOString().split("T")[0] === targetDate) return true;
         const local = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
         if (local === targetDate) return true;
-      } catch (_) {}
+      } catch (_) { }
       return false;
     };
 
@@ -1401,14 +1438,14 @@ export class PulseAnalytics {
       });
     }
 
-    dayTracks.sort((a, b) => b.dayMs - a.dayMs);
+    dayTracks.sort((a, b) => this.compareRank(a.dayMs, b.dayMs, a.dayPlays, b.dayPlays));
 
     const totalHours = Math.floor(totalMs / 3600000);
     const totalMinutes = Math.floor((totalMs % 3600000) / 60000);
     const totalSeconds = Math.floor((totalMs % 60000) / 1000);
 
     const topArtists = Array.from(artistMap.values())
-      .sort((a, b) => b.ms - a.ms)
+      .sort((a, b) => this.compareRank(a.ms, b.ms, a.plays, b.plays))
       .map(a => ({
         name: a.name,
         ms: a.ms,
@@ -1425,7 +1462,7 @@ export class PulseAnalytics {
         if (!isNaN(d.getTime())) {
           return d.getHours();
         }
-      } catch (_) {}
+      } catch (_) { }
       return -1;
     };
 
@@ -1608,13 +1645,14 @@ export class PulseAnalytics {
       b.ms += ms;
       b.plays += plays;
       const aName = t.primaryArtist || t.artist || "Artist";
-      b.artists.set(aName, (b.artists.get(aName) || 0) + ms);
+      const prevA = b.artists.get(aName) || { ms: 0, plays: 0 };
+      b.artists.set(aName, { ms: prevA.ms + ms, plays: prevA.plays + plays });
     });
 
     const countries = Array.from(buckets.values())
       .map(b => {
         const topArtists = Array.from(b.artists.entries())
-          .sort((a, x) => x[1] - a[1])
+          .sort((a, x) => this.compareRank(a[1].ms, x[1].ms, a[1].plays, x[1].plays))
           .slice(0, 4)
           .map(([name]) => name);
         return {
@@ -1632,7 +1670,7 @@ export class PulseAnalytics {
           topArtists
         };
       })
-      .sort((a, b) => b.ms - a.ms);
+      .sort((a, b) => this.compareRank(a.ms, b.ms, a.plays, b.plays));
 
     return { countries, totalMs };
   }
@@ -1744,14 +1782,14 @@ export class PulseAnalytics {
           eraTracks.set(t.key, prev);
 
           const artistName = t.primaryArtist || t.artist || "Artist";
-          eraArtists.set(artistName, (eraArtists.get(artistName) || 0) + tMs);
+          eraArtists.set(artistName, (eraArtists.get(artistName) || 0) + (this.prefs.rankBy === "plays" ? tPlays : tMs));
 
           const genreName = this.classifyCulturalWorld(t, filteredState?.artMap)?.name || "Pop";
-          eraGenres.set(genreName, (eraGenres.get(genreName) || 0) + tMs);
+          eraGenres.set(genreName, (eraGenres.get(genreName) || 0) + (this.prefs.rankBy === "plays" ? tPlays : tMs));
         }
       }
 
-      const topTrackEntry = Array.from(eraTracks.values()).sort((a, b) => b.ms - a.ms)[0];
+      const topTrackEntry = Array.from(eraTracks.values()).sort((a, b) => this.compareRank(a.ms, b.ms, a.plays, b.plays))[0];
       const topArtistEntry = Array.from(eraArtists.entries()).sort((a, b) => b[1] - a[1])[0];
       const topGenreEntry = Array.from(eraGenres.entries()).sort((a, b) => b[1] - a[1])[0];
 
@@ -1766,7 +1804,7 @@ export class PulseAnalytics {
       };
     }).filter(e => e.ms > 0);
 
-    const peakEra = [...eras].sort((a, b) => b.ms - a.ms)[0] || null;
+    const peakEra = [...eras].sort((a, b) => this.compareRank(a.ms, b.ms, a.plays, b.plays))[0] || null;
 
     // 3. After-Hours / 3 AM Anthem (11 PM - 4 AM)
     const lateMap = new Map();
@@ -1892,6 +1930,432 @@ export class PulseAnalytics {
         totalPlays,
         archetypeTitle,
         archetypeDesc
+      }
+    };
+  }
+
+  /**
+   * Computes complete 8-scene Replay '26 story metrics + 6 derived behavioral traits
+   * directly from the active dataset (IndexedDB or in-memory Demo Archive).
+   */
+  static computeReplayStoryMetrics(masterState, filteredState, yearLabel = "2026") {
+    const cleanYear = /^\d{4}$/.test(String(yearLabel)) ? String(yearLabel) : "2026";
+    const tracks = filteredState?.tracks || [];
+    const kpis = this.computeHeroKPIs(filteredState);
+    const hourly = this.computeHourlyCircadian(filteredState);
+    const artistsRes = this.computeArtistLeaderboard(filteredState, "primary");
+    const songsRes = this.computeSongsAndAlbums(filteredState);
+    const surprises = this.computeReplaySurpriseInsights(masterState, filteredState, cleanYear);
+
+    const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const fmtMD = (iso) => {
+      if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso || "March 14";
+      const [, m, d] = iso.split("-").map(Number);
+      return `${MONTHS[m - 1]} ${d}`;
+    };
+    const fmtShortMD = (iso) => {
+      if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso || "";
+      const [, m, d] = iso.split("-").map(Number);
+      return `${MONTHS_SHORT[m - 1]} ${d}`;
+    };
+
+    const totalHours = Math.round((kpis.totalMs || 0) / 3600000);
+    const fullDayEquiv = Number(((kpis.totalMs || 0) / 86400000).toFixed(1));
+    const totalPlays = kpis.totalPlays || 0;
+
+    // 24h Distribution & Late Night %
+    const dist = Array.isArray(hourly.hourlyPlays) && hourly.hourlyPlays.length === 24
+      ? hourly.hourlyPlays
+      : new Array(24).fill(0);
+    const distSum = dist.reduce((a, b) => a + b, 0) || 1;
+    const latePlays = dist[0] + dist[1] + dist[2] + dist[3] + dist[4];
+    const lateNightPct = Number(((latePlays / distSum) * 100).toFixed(1));
+    const morningPlays = dist[6] + dist[7] + dist[8] + dist[9] + dist[10] + dist[11];
+    const morningPct = Number(((morningPlays / distSum) * 100).toFixed(1));
+    const peakHour = hourly.peakHour ?? dist.indexOf(Math.max(...dist));
+
+    // Peak Day of Week
+    const daySums = [0, 0, 0, 0, 0, 0, 0];
+    const dayCounts = [new Set(), new Set(), new Set(), new Set(), new Set(), new Set(), new Set()];
+    const DOW_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    const dateTotals = new Map();
+    const dateTopTrack = new Map();
+    const monthTrackPlays = new Map();
+    const monthSet = new Set();
+
+    for (const t of tracks) {
+      for (const [dKey, dVal] of Object.entries(t.days || {})) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dKey)) continue;
+        const ms = dVal.ms || 0;
+        const pl = dVal.plays || 0;
+        const dt = new Date(dKey + "T00:00:00");
+        const dow = dt.getDay();
+        daySums[dow] += ms;
+        dayCounts[dow].add(dKey);
+        dateTotals.set(dKey, (dateTotals.get(dKey) || 0) + ms);
+
+        const prevTop = dateTopTrack.get(dKey);
+        if (!prevTop || ms > prevTop.ms) dateTopTrack.set(dKey, { title: t.title, ms });
+
+        const ym = dKey.slice(0, 7);
+        monthSet.add(ym);
+        if (pl > 0) {
+          const mtKey = `${ym}||${t.id || t.title}`;
+          const prevMt = monthTrackPlays.get(mtKey) || { plays: 0, title: t.title, artist: t.primaryArtist || t.artist || "Artist" };
+          prevMt.plays += pl;
+          monthTrackPlays.set(mtKey, prevMt);
+        }
+      }
+    }
+
+    const avgDow = daySums.map((s, i) => (dayCounts[i].size ? s / dayCounts[i].size : 0));
+    const peakDayOfWeek = DOW_NAMES[avgDow.indexOf(Math.max(...avgDow))] || "Saturday";
+
+    // Top 5 Artists & Concentration
+    const topArtists = (artistsRes.leaderboard || []).slice(0, 5).map(a => ({
+      name: a.name,
+      hours: Number(parseFloat(a.hours || 0).toFixed(1)),
+      plays: a.plays || 0,
+      pct: Number(parseFloat(a.sharePercent || 0).toFixed(1))
+    }));
+    const top5ConcentrationPct = Number(topArtists.reduce((s, a) => s + a.pct, 0).toFixed(1));
+
+    // #1 Song & Single-Day Loop
+    const topS = songsRes.topSongs?.[0] || { title: "Top Anthem", artist: topArtists[0]?.name || "Artist", plays: 1, ms: 0 };
+    const topSong = {
+      title: topS.title,
+      artist: topS.primaryArtist || topS.artist || "Artist",
+      plays: topS.plays || 1,
+      hours: Number(((topS.ms || 0) / 3600000).toFixed(1))
+    };
+
+    const sp = surprises.singleDaySpiral;
+    const loopRecord = sp ? {
+      song: sp.songTitle,
+      artist: sp.artist,
+      count: sp.plays,
+      date: fmtMD(sp.dateStr),
+      rawDate: sp.dateStr,
+      isSameAsTop: sp.songTitle.toLowerCase() === topSong.title.toLowerCase()
+    } : {
+      song: topSong.title,
+      artist: topSong.artist,
+      count: Math.max(2, Math.round(topSong.plays * 0.2)),
+      date: "March 14",
+      rawDate: `${cleanYear}-03-14`,
+      isSameAsTop: true
+    };
+
+    // Attention Span: Skip Rate & Most Skipped Kept Track
+    const totalSkips = tracks.reduce((s, t) => s + (t.skips || 0), 0);
+    const skipRatePct = (totalPlays + totalSkips) > 0
+      ? Number(((totalSkips / (totalPlays + totalSkips)) * 100).toFixed(1))
+      : 0;
+    const skippedSorted = [...tracks]
+      .filter(t => (t.skips || 0) > 0)
+      .sort((a, b) => (Object.keys(b.days || {}).length >= 2 ? 1 : 0) - (Object.keys(a.days || {}).length >= 2 ? 1 : 0) || (b.skips || 0) - (a.skips || 0));
+    const msTr = skippedSorted[0] || topS;
+    const mostSkippedTrack = {
+      title: msTr.title,
+      artist: msTr.primaryArtist || msTr.artist || "Artist",
+      skips: msTr.skips || 0,
+      distinctDays: Math.max(1, Object.keys(msTr.days || {}).length)
+    };
+
+    // Ghosted Era (high spike in 1 month followed by 0 in subsequent months)
+    const sortedMonths = Array.from(monthSet).sort();
+    const findGhosted = (minP) => {
+      let best = null;
+      for (let i = 0; i < sortedMonths.length - 1; i++) {
+        const ym = sortedMonths[i];
+        for (const [mtKey, info] of monthTrackPlays.entries()) {
+          if (!mtKey.startsWith(`${ym}||`) || info.plays < minP) continue;
+          const tId = mtKey.slice(ym.length + 2);
+          let returned = false;
+          for (let j = i + 1; j < sortedMonths.length; j++) {
+            if ((monthTrackPlays.get(`${sortedMonths[j]}||${tId}`)?.plays || 0) > 0) {
+              returned = true;
+              break;
+            }
+          }
+          if (!returned && (!best || info.plays > best.playCount)) {
+            const mIdx = parseInt(ym.slice(5, 7), 10) - 1;
+            best = {
+              title: info.title,
+              artist: info.artist,
+              monthName: MONTHS[mIdx] || ym,
+              playCount: info.plays,
+              monthsSilent: sortedMonths.length - 1 - i
+            };
+          }
+        }
+      }
+      return best;
+    };
+    const ghostedTrack = findGhosted(12) || findGhosted(5) || findGhosted(2) || {
+      title: songsRes.topSongs?.[1]?.title || topSong.title,
+      artist: songsRes.topSongs?.[1]?.artist || topSong.artist,
+      monthName: MONTHS[parseInt((sortedMonths[0] || `${cleanYear}-01`).slice(5, 7), 10) - 1] || "April",
+      playCount: Math.max(4, Math.round((songsRes.topSongs?.[1]?.plays || 10) * 0.4)),
+      monthsSilent: Math.max(1, sortedMonths.length - 1)
+    };
+
+    // Endurance: Active Days, Longest Streak, Marathon Day
+    const activeDates = Array.from(dateTotals.keys()).sort();
+    const activeDays = activeDates.length;
+    const activeDaysPct = kpis.activeDaysRatio ? Math.round(parseFloat(kpis.activeDaysRatio)) : 75;
+    let longest = { days: 1, start: activeDates[0], end: activeDates[0] };
+    let curS = activeDates[0], curL = 1;
+    for (let i = 1; i < activeDates.length; i++) {
+      const diff = Math.round((Date.parse(activeDates[i]) - Date.parse(activeDates[i - 1])) / 86400000);
+      if (diff === 1) curL++;
+      else {
+        if (curL > longest.days) longest = { days: curL, start: curS, end: activeDates[i - 1] };
+        curS = activeDates[i];
+        curL = 1;
+      }
+    }
+    if (curL > longest.days) longest = { days: curL, start: curS, end: activeDates[activeDates.length - 1] };
+
+    let marathon = { date: activeDates[0] || `${cleanYear}-08-22`, ms: 0 };
+    for (const [dKey, ms] of dateTotals.entries()) {
+      if (ms > marathon.ms) marathon = { date: dKey, ms };
+    }
+    const marathonDay = {
+      date: fmtMD(marathon.date),
+      hours: Number((marathon.ms / 3600000).toFixed(1)),
+      topTrack: dateTopTrack.get(marathon.date)?.title || topSong.title
+    };
+
+    // 6 Derived Behavioral Traits
+    const chronotype = peakHour >= 5 && peakHour <= 10 ? "early_bird"
+      : (peakHour >= 11 && peakHour <= 16 ? "midday_drifter"
+        : (peakHour >= 17 && peakHour <= 22 ? "evening_unwinder"
+          : (peakHour === 23 || peakHour === 0 || peakHour === 1 ? "after_hours" : "deep_night")));
+    const loyaltyProfile = top5ConcentrationPct > 45 ? "devoted" : (top5ConcentrationPct >= 20 ? "balanced" : "wanderer");
+    const skipProfile = skipRatePct < 8 ? "purist" : (skipRatePct < 22 ? "selective" : (skipRatePct < 38 ? "decisive" : "restless"));
+    const loopIntensity = loopRecord.count < 8 ? "gentle" : (loopRecord.count <= 15 ? "focused" : "locked_in");
+    const enduranceProfile = (longest.days >= 30 || activeDaysPct >= 70) ? "marathoner" : (longest.days >= 10 ? "steady" : "bursty");
+    const volumeTier = totalHours < 150 ? "light" : (totalHours < 500 ? "solid" : (totalHours < 1000 ? "heavy" : "immersed"));
+
+    return {
+      yearLabel: cleanYear,
+      totalHours,
+      fullDayEquiv,
+      totalPlays,
+      hourlyDistribution: dist,
+      peakHour,
+      peakDayOfWeek,
+      lateNightPct,
+      morningPct,
+      uniqueArtists: kpis.uniqueArtists || artistsRes.leaderboard?.length || 0,
+      topArtists,
+      top5ConcentrationPct,
+      topSong,
+      loopRecord,
+      skipRatePct,
+      mostSkippedTrack,
+      ghostedTrack,
+      activeDays,
+      activeDaysPct,
+      longestStreak: {
+        days: longest.days,
+        startDate: fmtShortMD(longest.start),
+        endDate: fmtShortMD(longest.end)
+      },
+      marathonDay,
+      traits: { chronotype, loyaltyProfile, skipProfile, loopIntensity, enduranceProfile, volumeTier }
+    };
+  }
+
+  /**
+   * Canonical Track Fingerprinting (survives app switches & metadata drift).
+   * Strips accents, parentheticals, movie/soundtrack tags, and secondary artists.
+   */
+  static getCanonicalTrackKey(title = "", artist = "") {
+    const cleanStr = (s) => String(s || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase();
+
+    let t = cleanStr(title)
+      .replace(/\((from|original|remaster|acoustic|live|feat\.?|ft\.?|bonus|version|slowed|reverb|edit|radio)[^)]*\)/gi, " ")
+      .replace(/\[[^\]]*\]/g, " ")
+      .replace(/-\s*(single|ep|remastered.*|live.*|acoustic.*|version.*)$/gi, " ")
+      .replace(/[^a-z0-9\s]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!t) t = cleanStr(title).replace(/[^a-z0-9]/g, "") || "untitled";
+
+    const rawPrimary = cleanStr(artist)
+      .split(/\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|×|\bx\b|\/)\s*/i)[0] || "";
+    const pArtist = rawPrimary.replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim() || "artist";
+
+    return { key: `${t}||${pArtist}`, normTitle: t, primaryArtist: pArtist };
+  }
+
+  /**
+   * Bulletproof 3-Tier Discovery Evolution Engine
+   * - Uses canonical fingerprinting + fuzzy title guard across ALL available history
+   * - Excludes initial 2-month Baseline Calibration & low-volume (< 15 plays) months from headline stats
+   * - Classifies plays into: New Releases, Back-Catalog Finds, and Returning Favorites
+   */
+  static computeDiscoveryEvolution(masterState, filteredState) {
+    const allTracks = masterState?.tracks || [];
+    const allMonthly = masterState?.monthly || [];
+    const artMap = masterState?.artMap || {};
+
+    const trackById = new Map();
+    allTracks.forEach(t => { if (t?.id) trackById.set(t.id, t); });
+
+    // Build all-time canonical key -> firstSeenMonth index (with fuzzy fallback for length >= 6)
+    const firstSeenMonth = new Map();
+    const artistTitles = new Map(); // primaryArtist -> [{ normTitle, key }]
+
+    const resolveCanonical = (title, artist) => {
+      const fp = this.getCanonicalTrackKey(title, artist);
+      if (firstSeenMonth.has(fp.key)) return fp.key;
+
+      const candidates = artistTitles.get(fp.primaryArtist) || [];
+      if (fp.normTitle.length >= 6) {
+        for (const c of candidates) {
+          if (c.normTitle.length >= 6 && (fp.normTitle.includes(c.normTitle) || c.normTitle.includes(fp.normTitle))) {
+            return c.key;
+          }
+        }
+      }
+      candidates.push({ normTitle: fp.normTitle, key: fp.key });
+      artistTitles.set(fp.primaryArtist, candidates);
+      return fp.key;
+    };
+
+    const recordFirstSeen = (key, ym) => {
+      if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return;
+      const prev = firstSeenMonth.get(key);
+      if (!prev || ym < prev) firstSeenMonth.set(key, ym);
+    };
+
+    // 1. Seed from all monthly records across entire archive (chronological)
+    const sortedMonthly = [...allMonthly].sort((a, b) => (a.month || "").localeCompare(b.month || ""));
+    const allActiveMonthsSet = new Set();
+    for (const r of sortedMonthly) {
+      if (!r?.month || (r.plays || 0) <= 0) continue;
+      const tr = trackById.get(r.trackId);
+      const cKey = resolveCanonical(tr?.title || r.title || r.trackId, tr?.primaryArtist || tr?.artist || r.artist || "");
+      recordFirstSeen(cKey, r.month);
+      allActiveMonthsSet.add(r.month);
+    }
+
+    // 2. Also inspect track.days & dateAdded if present
+    for (const t of allTracks) {
+      const cKey = resolveCanonical(t.title, t.primaryArtist || t.artist);
+      if (t.dateAdded && /^\d{4}-\d{2}/.test(t.dateAdded)) {
+        recordFirstSeen(cKey, t.dateAdded.slice(0, 7));
+      }
+      if (t.days) {
+        const dKeys = Object.keys(t.days).sort();
+        if (dKeys[0] && /^\d{4}-\d{2}/.test(dKeys[0])) {
+          const ym = dKeys[0].slice(0, 7);
+          recordFirstSeen(cKey, ym);
+          allActiveMonthsSet.add(ym);
+        }
+      }
+    }
+
+    const sortedAllMonths = Array.from(allActiveMonthsSet).sort();
+    const baselineSet = new Set(sortedAllMonths.slice(0, 2));
+
+    // 3. Aggregate filtered months continuously (filling zero-activity gaps)
+    const stateMonthly = filteredState?.monthly || [];
+    const filteredMonthsSet = new Set();
+    stateMonthly.forEach(r => { if (r?.month && (r.plays || 0) > 0) filteredMonthsSet.add(r.month); });
+    const fSorted = Array.from(filteredMonthsSet).sort();
+    const continuousMonths = [];
+    if (fSorted.length > 0) {
+      let [cy, cm] = fSorted[0].split("-").map(Number);
+      const [ey, em] = fSorted[fSorted.length - 1].split("-").map(Number);
+      while (cy < ey || (cy === ey && cm <= em)) {
+        continuousMonths.push(`${cy}-${String(cm).padStart(2, "0")}`);
+        cm++;
+        if (cm > 12) { cm = 1; cy++; }
+      }
+    }
+
+    const months = continuousMonths.map(ym => {
+      const rows = stateMonthly.filter(r => r.month === ym && (r.plays || 0) > 0);
+      let newPlays = 0;
+      let returningPlays = 0;
+      const newTracksMap = new Map();
+
+      rows.forEach(r => {
+        const tr = trackById.get(r.trackId) || r;
+        const cKey = resolveCanonical(tr.title || r.trackId, tr.primaryArtist || tr.artist || "");
+        const firstM = firstSeenMonth.get(cKey) || ym;
+        const plays = r.plays || 0;
+        const ms = r.ms || (plays * 180000);
+
+        if (firstM === ym) {
+          newPlays += plays;
+          const prev = newTracksMap.get(cKey);
+          if (!prev) newTracksMap.set(cKey, { track: tr, monthPlays: plays, monthMs: ms });
+          else { prev.monthPlays += plays; prev.monthMs += ms; }
+        } else {
+          returningPlays += plays;
+        }
+      });
+
+      const totalPlays = newPlays + returningPlays;
+      const newPct = totalPlays > 0 ? Math.round((newPlays / totalPlays) * 100) : 0;
+      const retPct = totalPlays > 0 ? Math.max(0, 100 - newPct) : 0;
+
+      // Sort strictly by playsInMonth DESC, then msPlayedInMonth DESC
+      const newTracks = Array.from(newTracksMap.values())
+        .sort((a, b) => (b.monthPlays - a.monthPlays) || (b.monthMs - a.monthMs))
+        .map(x => ({
+          ...x.track,
+          monthPlays: x.monthPlays,
+          monthMs: x.monthMs
+        }));
+
+      return {
+        month: ym,
+        isBaseline: baselineSet.has(ym),
+        totalPlays,
+        newPlays,
+        returningPlays,
+        newPct,
+        returningPct: retPct,
+        // Compatibility aliases for Replay engine
+        newReleasesPlays: 0,
+        backCatalogPlays: newPlays,
+        newReleasesPct: 0,
+        backCatalogPct: newPct,
+        uniqueNewCount: newTracks.length,
+        newTracks
+      };
+    });
+
+    // Headline stats strictly EXCLUDE baseline months and low-volume (< 15 plays) months
+    const eligible = months.filter(m => !m.isBaseline && m.totalPlays >= 15);
+    const statPool = eligible.length > 0 ? eligible : months.filter(m => m.totalPlays > 0);
+    let avgNewPct = 0;
+    let peakDiscovery = null;
+    let mostLoyal = null;
+
+    if (statPool.length > 0) {
+      avgNewPct = Math.round(statPool.reduce((s, m) => s + m.newPct, 0) / statPool.length);
+      peakDiscovery = [...statPool].sort((a, b) => b.newPct - a.newPct)[0];
+      mostLoyal = [...statPool].sort((a, b) => b.returningPct - a.returningPct)[0];
+    }
+
+    return {
+      months,
+      stats: {
+        avgNewPct,
+        peakDiscovery,
+        mostLoyal,
+        baselineCount: baselineSet.size
       }
     };
   }

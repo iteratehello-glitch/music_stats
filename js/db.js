@@ -556,6 +556,219 @@ export class PulseDB {
     });
   }
 
+  async syncYTMusicImport(conversionResult) {
+    return this.syncExternalMusicImport({ source: "YouTube Music", ...conversionResult });
+  }
+
+  /**
+   * Unified Incremental Additive Merge for YouTube Music, Spotify, and Apple Music exports.
+   * Deduplicates strictly by deterministic eventId so re-uploads never double-count.
+   */
+  async syncExternalMusicImport(conversionResult) {
+    await this.init();
+    const events = Array.isArray(conversionResult?.events) ? conversionResult.events : [];
+    const sourceLabel = conversionResult?.source || "YouTube Music";
+    const fileName = conversionResult?.sourceFileName || "music-import.json";
+
+    const [
+      existingMetaWm,
+      existingDayLedgerMeta,
+      existingMonthLedgerMeta,
+      existingImportedMeta,
+      existingTracksArr,
+      existingMonthlyArr
+    ] = await Promise.all([
+      this.get("meta", "lastSyncedWatermark"),
+      this.get("meta", "dayLedger"),
+      this.get("meta", "monthLedger"),
+      this.get("meta", "ytmImportedEvents"),
+      this.getAll("tracks"),
+      this.getAll("monthly")
+    ]);
+
+    const importedSet = new Set(Array.isArray(existingImportedMeta?.value) ? existingImportedMeta.value : []);
+    const dayLedger = existingDayLedgerMeta?.value ? { ...existingDayLedgerMeta.value } : {};
+    const monthLedger = existingMonthLedgerMeta?.value ? { ...existingMonthLedgerMeta.value } : {};
+
+    const tracksMap = new Map();
+    const canonicalToId = new Map();
+    existingTracksArr.forEach(t => {
+      tracksMap.set(t.id, { ...t, days: { ...(t.days || {}) } });
+      if (t.canonicalKey) canonicalToId.set(t.canonicalKey, t.id);
+    });
+
+    const monthlyMap = new Map();
+    existingMonthlyArr.forEach(m => {
+      monthlyMap.set(m.compositeKey, { ...m, days: { ...(m.days || {}) } });
+    });
+
+    let newTracksCount = 0;
+    let deltaMsAdded = 0;
+    let deltaPlaysAdded = 0;
+    let maxEventTs = 0;
+    const newHourlyEntries = [];
+    const touchedIds = new Set();
+
+    for (const ev of events) {
+      if (!ev?.ytmEventId || importedSet.has(ev.ytmEventId)) continue;
+      importedSet.add(ev.ytmEventId);
+
+      const pCount = Math.max(1, Number(ev.playCount) || 1);
+      if (ev.tsMs > maxEventTs) maxEventTs = ev.tsMs;
+      deltaMsAdded += ev.durationMs;
+      deltaPlaysAdded += pCount;
+
+      const preferredId = ev.ytVideoId || ev.trackIdOverride;
+      let trackId = (preferredId && tracksMap.has(preferredId))
+        ? preferredId
+        : (canonicalToId.get(ev.canonicalKey) || preferredId);
+
+      let masterTrack = tracksMap.get(trackId);
+      if (!masterTrack) {
+        newTracksCount++;
+        masterTrack = {
+          id: trackId,
+          ytVideoId: ev.ytVideoId || null,
+          source: ev.source || sourceLabel,
+          title: ev.title,
+          cleanTitle: ev.cleanTitle,
+          artist: ev.artist,
+          primaryArtist: ev.primaryArtist,
+          artists: ev.artists,
+          album: inferAlbum({ title: ev.title, album: ev.album || sourceLabel }),
+          art: ev.art,
+          canonicalKey: ev.canonicalKey,
+          last: ev.tsMs,
+          firstSeenMonth: ev.monthStr,
+          days: {}
+        };
+        tracksMap.set(trackId, masterTrack);
+        if (ev.canonicalKey) canonicalToId.set(ev.canonicalKey, trackId);
+      } else {
+        if (!masterTrack.ytVideoId && ev.ytVideoId) masterTrack.ytVideoId = ev.ytVideoId;
+        if ((!masterTrack.art || masterTrack.art.startsWith("data:")) && ev.art && !ev.art.startsWith("data:")) {
+          masterTrack.art = ev.art;
+        }
+        if (ev.tsMs > (masterTrack.last || 0)) masterTrack.last = ev.tsMs;
+      }
+      touchedIds.add(trackId);
+
+      const compositeKey = `${ev.monthStr}__${trackId}`;
+      let mRec = monthlyMap.get(compositeKey);
+      if (!mRec) {
+        mRec = { compositeKey, month: ev.monthStr, trackId, ms: 0, plays: 0, last: ev.tsMs, days: {} };
+      }
+      mRec.ms += ev.durationMs;
+      mRec.plays += pCount;
+      if (ev.tsMs > (mRec.last || 0)) mRec.last = ev.tsMs;
+      if (!mRec.days[ev.dateStr]) mRec.days[ev.dateStr] = { ms: 0, plays: 0 };
+      mRec.days[ev.dateStr].ms += ev.durationMs;
+      mRec.days[ev.dateStr].plays += pCount;
+      monthlyMap.set(compositeKey, mRec);
+
+      if (!dayLedger[ev.dateStr]) dayLedger[ev.dateStr] = { ms: 0, plays: 0 };
+      dayLedger[ev.dateStr].ms += ev.durationMs;
+      dayLedger[ev.dateStr].plays += pCount;
+
+      if (!monthLedger[ev.monthStr]) {
+        monthLedger[ev.monthStr] = { month: ev.monthStr, ms: 0, plays: 0, hours: new Array(24).fill(0) };
+      }
+      if (!Array.isArray(monthLedger[ev.monthStr].hours) || monthLedger[ev.monthStr].hours.length !== 24) {
+        monthLedger[ev.monthStr].hours = new Array(24).fill(0);
+      }
+      monthLedger[ev.monthStr].ms += ev.durationMs;
+      monthLedger[ev.monthStr].plays += pCount;
+      monthLedger[ev.monthStr].hours[ev.hour] += ev.durationMs;
+
+      newHourlyEntries.push({
+        trackId,
+        timestamp: ev.tsMs,
+        deltaMs: ev.durationMs,
+        deltaPlays: pCount,
+        month: ev.monthStr
+      });
+    }
+
+    const allMonthly = Array.from(monthlyMap.values());
+    for (const trackId of touchedIds) {
+      const masterTrack = tracksMap.get(trackId);
+      const tMonths = allMonthly.filter(m => m.trackId === trackId);
+      let totalMs = 0, totalPlays = 0, maxLast = 0;
+      const combinedDays = {};
+      tMonths.forEach(m => {
+        totalMs += m.ms || 0;
+        totalPlays += m.plays || 0;
+        if ((m.last || 0) > maxLast) maxLast = m.last;
+        if (m.days) {
+          for (const [dStr, dVal] of Object.entries(m.days)) {
+            const cur = combinedDays[dStr] || { ms: 0, plays: 0 };
+            combinedDays[dStr] = { ms: cur.ms + (dVal.ms || 0), plays: cur.plays + (dVal.plays || 0) };
+          }
+        }
+      });
+      masterTrack.ms = totalMs;
+      masterTrack.plays = totalPlays;
+      masterTrack.last = maxLast;
+      masterTrack.days = combinedDays;
+      masterTrack.unindexedMs = reconcileUnindexedTime(masterTrack).unindexedMs;
+    }
+
+    const tx = this._transaction(["meta", "syncHistory", "tracks", "monthly", "hourlyLedger"], "readwrite");
+    const metaStore = tx.objectStore("meta");
+    const syncStore = tx.objectStore("syncHistory");
+    const tracksStore = tx.objectStore("tracks");
+    const monthlyStore = tx.objectStore("monthly");
+    const hourlyStore = tx.objectStore("hourlyLedger");
+
+    for (const trackId of touchedIds) tracksStore.put(tracksMap.get(trackId));
+    for (const mRec of monthlyMap.values()) {
+      if (touchedIds.has(mRec.trackId)) monthlyStore.put(mRec);
+    }
+    for (const hEntry of newHourlyEntries) hourlyStore.add(hEntry);
+
+    const existingWatermark = existingMetaWm?.value || null;
+    const exportedAt = maxEventTs > 0 ? new Date(maxEventTs).toISOString() : (existingWatermark || new Date().toISOString());
+    const latestWatermark = (existingWatermark && existingWatermark > exportedAt) ? existingWatermark : exportedAt;
+
+    metaStore.put({ key: "lastSyncedWatermark", value: latestWatermark });
+    metaStore.put({ key: "dayLedger", value: dayLedger });
+    metaStore.put({ key: "monthLedger", value: monthLedger });
+    metaStore.put({ key: "ytmImportedEvents", value: Array.from(importedSet) });
+
+    const authoritativeTotalMs = Array.from(tracksMap.values()).reduce((sum, t) => sum + (Number(t.ms) || 0), 0);
+    const totalHours = (authoritativeTotalMs / 3600000).toFixed(2);
+    const syncLogEntry = {
+      fileName,
+      source: sourceLabel,
+      exportedAt,
+      uploadedAt: Date.now(),
+      deltaMsAdded,
+      deltaPlaysAdded,
+      newTracksCount,
+      totalTracks: tracksMap.size,
+      totalHours
+    };
+    syncStore.add(syncLogEntry);
+
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+
+    return {
+      isNewWatermark: !existingWatermark || exportedAt > existingWatermark,
+      oldWatermark: existingWatermark,
+      newWatermark: latestWatermark,
+      deltaMsAdded,
+      deltaPlaysAdded,
+      newTracksCount,
+      totalTracks: tracksMap.size,
+      totalHours,
+      fileName,
+      source: sourceLabel
+    };
+  }
+
   /**
    * Exports full merged master database as JSON string
    */

@@ -1,35 +1,48 @@
 /**
- * MuStats - Borderless Motion-Graphics Replay '26 Engine
- * - Zero rectangular boxes/blocks: pure masked slide-up kinetic typography,
- *   scale-locking heroes, inline typographic highlights, and hairline editorial rows
- * - One continuous uninterrupted soundtrack from Slide 1 with seamless 1.5s crossfade loop
- * - 60fps pre-baked orb sprites, 3 tileable grain tiles, zero per-frame blur/shadowBlur
- * - Filled Country Silhouettes + Concentric Ripple Rings on Scene 5
+ * MuStats - Vibrant Spotify Wrapped–Inspired Replay '26 Motion-Graphics Engine
+ * - Bold, saturated, color-blocked poster worlds (zero muddy dark voids!)
+ * - Continuous kinetic motion at 60fps: sweeping ribbons, scalloped starbursts, echoing marquee type,
+ *   beat-reactive scaling, animated waveform bars, floating geometric confetti, & spinning vinyl
+ * - Massive high-contrast editorial typography (Plus Jakarta Sans + Space Grotesk)
+ * - True object-fit: cover artwork cropping + pixel-exact ellipsis (zero stretching / zero mid-word cuts)
+ * - One continuous uninterrupted #1 Anthem soundtrack with seamless 1.5s crossfade loop
+ * - Zero per-frame ctx.filter / shadowBlur (pure GPU-fast Canvas 2D)
  */
 
 import { PulseAnalytics } from "./analytics.js";
 import { artEngine } from "./art-engine.js";
 import { pulsePlayer } from "./player.js";
 import { icon } from "./icons.js";
-import { formatNumber, formatMonthFull, formatHour12, pluralize } from "./formatters.js";
+import { generateReplayScript, formatNaturalHour } from "./narrative-engine.js";
+import { formatNumber, pluralize } from "./formatters.js";
 
-const SYS_FONT = `-apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif`;
+const SANS = `"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif`;
+const DISPLAY = `"Space Grotesk", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif`;
+const SERIF_ITALIC = `"Instrument Serif", Georgia, "Times New Roman", serif`;
 
 const SCENES = [
-  { id: 0, name: "Hook", start: 0, end: 6, transition: "dissolve" },
-  { id: 1, name: "Scale", start: 6, end: 12, transition: "zoom" },
-  { id: 2, name: "Eras", start: 12, end: 19, transition: "whip" },
-  { id: 3, name: "Genres", start: 19, end: 26, transition: "iris" },
-  { id: 4, name: "Passport", start: 26, end: 33, transition: "curtain" },
-  { id: 5, name: "Anthem", start: 33, end: 41, transition: "iris" },
-  { id: 6, name: "Top 5", start: 41, end: 48, transition: "whip" },
-  { id: 7, name: "Artists", start: 48, end: 55, transition: "zoom" },
-  { id: 8, name: "Habits", start: 55, end: 62, transition: "curtain" },
-  { id: 9, name: "Finale", start: 62, end: 70, transition: "dissolve" }
+  { id: 0, name: "Intro", start: 0, end: 5, transition: "dissolve" },
+  { id: 1, name: "Plays", start: 5, end: 11, transition: "slideUp" },
+  { id: 2, name: "Peak Day", start: 11, end: 17, transition: "iris" },
+  { id: 3, name: "Genres", start: 17, end: 23, transition: "whip" },
+  { id: 4, name: "Chapters", start: 23, end: 29, transition: "zoom" },
+  { id: 5, name: "Global", start: 29, end: 35, transition: "slideUp" },
+  { id: 6, name: "Pulse", start: 35, end: 41, transition: "whip" },
+  { id: 7, name: "Anthem", start: 41, end: 48, transition: "iris" },
+  { id: 8, name: "Top 5", start: 48, end: 54, transition: "whip" },
+  { id: 9, name: "Artists", start: 54, end: 60, transition: "zoom" },
+  { id: 10, name: "After Hours", start: 60, end: 66, transition: "dissolve" },
+  { id: 11, name: "Discoveries", start: 66, end: 72, transition: "slideUp" },
+  { id: 12, name: "Verdict", start: 72, end: 80, transition: "iris" }
 ];
 
-const TOTAL_DURATION = 70;
-const PENTONE_HOOK = ["#0D0A29", "#6B2ED9", "#FF4099", "#FF8C26", "#FFF5DB"];
+const TOTAL_DURATION = 80;
+const MONTHS_SHORT = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const MONTHS_FULL = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+const WEEKDAYS = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
+
+// Curated tonal accent ramp helper (used cleanly within each scene's single palette)
+const WRAPPED_COLORS = ["#FA243C", "#FF5E7E", "#FB7185", "#FDA4AF", "#FFE4E6", "#FFFFFF"];
 
 export class ReplayVideoEngine {
   constructor() {
@@ -40,55 +53,57 @@ export class ReplayVideoEngine {
     this.lastFrameTs = 0;
     this.frameCount = 0;
     this.rafId = null;
+
     this.data = null;
+    this.script = null;
     this.artCache = new Map();
     this.portraitCache = new Map();
-    this.anthemPalette = ["#4C1D95", "#F43F5E", "#F59E0B"];
+    this.anthemPalette = ["#FF2E63", "#6D28D9", "#FF8A00"];
     this._worldAtlasGeo = null;
 
     this._grainPatterns = [];
-    this._orbSprites = new Map();
-    this._moteSprite = null;
-
     this._soundtrackIdx = 0;
     this._loopFading = false;
-
+    this._renderScale = 1;
     this._keyHandler = null;
     this._holdTimer = null;
     this._wasHold = false;
-    this._renderScale = 1;
+    this._activeRecorder = null;
   }
 
   async open(masterState, filteredState, yearLabel = "2026") {
-    this.data = this.prepareData(masterState, filteredState, yearLabel);
+    this.data = this.prepareReplayData(masterState, filteredState, yearLabel);
     this.isOpen = true;
     this.isPlaying = true;
     this.currentTime = 0;
     this.frameCount = 0;
     this._soundtrackIdx = 0;
     this._loopFading = false;
+    this._renderScale = window.innerWidth < 768 ? 0.6667 : 1;
 
-    const isNarrow = window.innerWidth < 768;
-    this._renderScale = isNarrow ? 0.6667 : 1;
-
-    try {
-      if (pulsePlayer.audio) pulsePlayer.audio.muted = this.isMuted;
-    } catch (_) {}
+    try { if (pulsePlayer.audio) pulsePlayer.audio.muted = this.isMuted; } catch (_) {}
 
     document.body.style.overflow = "hidden";
     this.renderPlayerShell();
     this.bindControls();
-    this.initSprites();
+    this.initGrain();
 
-    // Start one continuous soundtrack from Slide 1
-    this.startContinuousSoundtrack(0);
+    // Start single continuous soundtrack synchronously on user gesture
+    this.startSoundtrack(0);
 
     try {
-      await Promise.race([
-        Promise.all([this.preloadAssets(), document.fonts ? document.fonts.ready : Promise.resolve()]),
-        new Promise(res => setTimeout(res, 750))
+      const [script] = await Promise.race([
+        Promise.all([
+          generateReplayScript(this.data.metrics),
+          this.preloadAssets(),
+          document.fonts ? document.fonts.ready : Promise.resolve()
+        ]),
+        new Promise(res => setTimeout(() => res([null]), 950))
       ]);
-    } catch (_) {}
+      this.script = script || await generateReplayScript(this.data.metrics);
+    } catch (_) {
+      this.script = await generateReplayScript(this.data.metrics);
+    }
 
     this.extractAnthemColors();
     document.getElementById("rv-preloader")?.classList.add("hidden");
@@ -96,127 +111,162 @@ export class ReplayVideoEngine {
     this.loop(this.lastFrameTs);
   }
 
-  prepareData(masterState, filteredState, yearLabel) {
+  prepareReplayData(masterState, filteredState, yearLabel) {
     const cleanYear = /^\d{4}$/.test(String(yearLabel)) ? String(yearLabel) : "2026";
-    const kpis = PulseAnalytics.computeHeroKPIs(filteredState);
-    const hourly = PulseAnalytics.computeHourlyCircadian(filteredState);
-    const artists = PulseAnalytics.computeArtistLeaderboard(filteredState, "primary");
-    const songs = PulseAnalytics.computeSongsAndAlbums(filteredState);
-    const cultural = PulseAnalytics.computeCulturalWorldsAndGraph(filteredState);
-    const loyaltyBinge = PulseAnalytics.computeSongLoyaltyVsBinge(filteredState);
-    const monthlyYearly = PulseAnalytics.computeMonthlyAndYearly(masterState, filteredState);
+    const metrics = PulseAnalytics.computeReplayStoryMetrics(masterState, filteredState, cleanYear);
     const surprises = PulseAnalytics.computeReplaySurpriseInsights(masterState, filteredState, cleanYear);
+    const songsRes = PulseAnalytics.computeSongsAndAlbums(filteredState);
+    const artistsRes = PulseAnalytics.computeArtistLeaderboard(filteredState, "primary");
+    const culturalRes = PulseAnalytics.computeCulturalWorldsAndGraph(filteredState);
+    const originsRes = PulseAnalytics.computeArtistOrigins(filteredState);
+    const evo = PulseAnalytics.computeDiscoveryEvolution(masterState, filteredState);
 
-    const topArtist = artists.podium[0] || { name: "Top Artist", hours: "0", plays: 0, sharePercent: 0, topTracks: [] };
-    const topSong = songs.topSongs[0] || { title: "Top Anthem", artist: topArtist.name, album: "Single", ms: 0, plays: 0 };
-    const topRitual = loyaltyBinge.dailyRituals[0] || topSong;
-    const topObsession = loyaltyBinge.singleDayObsessions[0] || topSong;
-    const genres = (cultural.culturalDistribution || []).slice(0, 5);
+    const monthlyPlays = new Array(12).fill(0);
+    (filteredState?.monthly || []).forEach(r => {
+      if (r?.month && /^\d{4}-\d{2}$/.test(r.month)) {
+        const mIdx = parseInt(r.month.slice(5, 7), 10) - 1;
+        if (mIdx >= 0 && mIdx < 12) monthlyPlays[mIdx] += r.plays || 0;
+      }
+    });
+    const peakMIdx = monthlyPlays.indexOf(Math.max(...monthlyPlays));
 
-    let peakMonth = { month: "", totalHours: "0" };
-    if (monthlyYearly.monthsSummary?.length > 0) {
-      peakMonth = [...monthlyYearly.monthsSummary].sort((a, b) => parseFloat(b.totalHours) - parseFloat(a.totalHours))[0];
+    // Compute TRUE day-of-week distribution & Biggest Listening Day from tracks[i].days
+    const weekdayPlays = new Array(7).fill(0);
+    const dayTotals = new Map(); // date -> { plays, ms }
+    (filteredState?.tracks || []).forEach(tr => {
+      if (!tr?.days) return;
+      for (const [dateStr, val] of Object.entries(tr.days)) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) continue;
+        const pCount = Number(val?.plays || 0);
+        const msCount = Number(val?.ms || 0);
+        if (pCount <= 0 && msCount <= 0) continue;
+        const dt = new Date(dateStr + "T12:00:00");
+        if (!isNaN(dt.getTime())) weekdayPlays[(dt.getDay() + 6) % 7] += pCount;
+        const prev = dayTotals.get(dateStr) || { plays: 0, ms: 0 };
+        prev.plays += pCount;
+        prev.ms += msCount;
+        dayTotals.set(dateStr, prev);
+      }
+    });
+    // Fallback to metrics.hourly/daily if tracks.days missing
+    const peakWIdx = weekdayPlays.indexOf(Math.max(...weekdayPlays));
+    let biggestDay = null;
+    for (const [dateStr, tot] of dayTotals.entries()) {
+      if (!biggestDay || tot.ms > biggestDay.ms) {
+        const dt = new Date(dateStr + "T12:00:00");
+        const fmt = !isNaN(dt.getTime())
+          ? `${MONTHS_SHORT[dt.getMonth()]} ${dt.getDate()}`
+          : dateStr;
+        biggestDay = { dateStr, formatted: fmt, plays: tot.plays, ms: tot.ms, mins: Math.round(tot.ms / 60000), hours: Number((tot.ms / 3600000).toFixed(1)) };
+      }
     }
+    const totalMinutes = Math.round((metrics.totalHours || 0) * 60);
 
-    const totalHoursNum = Math.round(kpis.totalMs / 3600000);
-    const topGenreName = genres[0]?.name || "Eclectic Mix";
-    const genreSigTrack = songs.topSongs.find(t => PulseAnalytics.classifyCulturalWorld(t, masterState.artMap).name === topGenreName) || topSong;
-    const sList = songs.topSongs || [];
+    const top5Songs = [...(songsRes.topSongs || [])].sort((a, b) => (b.plays || 0) - (a.plays || 0)).slice(0, 5);
+    const top12Songs = [...(songsRes.topSongs || [])].sort((a, b) => (b.plays || 0) - (a.plays || 0)).slice(0, 12);
+    const topSong = top5Songs[0] || {
+      title: metrics.topSong?.title || "Your Anthem",
+      artist: metrics.topSong?.artist || "Top Artist",
+      plays: metrics.topSong?.plays || 0,
+      ms: (metrics.topSong?.hours || 0) * 3600000
+    };
+    const top5Artists = [...(artistsRes.leaderboard || [])].sort((a, b) => (b.plays || 0) - (a.plays || 0)).slice(0, 5);
+    const topCountries = (originsRes.countries || [])
+      .filter(c => c.country !== "International" && c.country !== "Unknown")
+      .slice(0, 5);
+    const top5Genres = (culturalRes.culturalDistribution || []).slice(0, 5);
+
+    const activeDays = Math.max(1, Math.round(metrics.activeDays || ((metrics.activeDaysPct || 50) / 100) * 365));
+    const avgPlaysPerDay = Math.round((metrics.totalPlays || 0) / activeDays);
+    const finishRate = Math.max(0, Math.min(100, Number((100 - Number(metrics.skipRatePct ?? 0)).toFixed(1))));
+    const afterHours = surprises?.afterHoursAnthem || null;
+
+    // Discovery vs. Returning summary metrics
+    const newUniqueSet = new Set();
+    let newPlaysTotal = 0, returningPlaysTotal = 0;
+    const discBestMap = new Map();
+    (evo.months || []).forEach(mo => {
+      newPlaysTotal += Number(mo.newPlays ?? (Number(mo.newReleasesPlays || 0) + Number(mo.backCatalogPlays || 0)));
+      returningPlaysTotal += Number(mo.returningPlays || 0);
+      (mo.newTracks || []).forEach(tr => {
+        const k = tr.id || tr.title;
+        newUniqueSet.add(k);
+        const cur = discBestMap.get(k) || { ...tr, discPlays: 0 };
+        cur.discPlays += Number(tr.monthPlays || tr.plays || 0);
+        discBestMap.set(k, cur);
+      });
+    });
+    const newDiscoveriesCount = newUniqueSet.size;
+    const totalEvoPlays = newPlaysTotal + returningPlaysTotal;
+    const newPlayPct = totalEvoPlays > 0 ? Math.round((newPlaysTotal / totalEvoPlays) * 100) : 0;
+    const topDiscoveries = Array.from(discBestMap.values()).sort((a, b) => b.discPlays - a.discPlays).slice(0, 3);
+    const uniqueSongs = (songsRes.topSongs || []).length || metrics.uniqueSongs || 0;
+    const uniqueArtists = (artistsRes.leaderboard || []).length || metrics.uniqueArtists || 0;
+    const uniqueAlbums = (songsRes.topAlbums || []).length || metrics.uniqueAlbums || 0;
 
     return {
       yearLabel: cleanYear,
-      totalHoursNum,
-      nonStopDays: (kpis.totalMs / 86400000).toFixed(1),
-      kpis,
-      hourly,
-      topArtist,
-      topArtistsList: artists.leaderboard.slice(0, 5),
-      topSong,
-      topSongsList: sList.slice(0, 16),
-      topRitual,
-      topObsession,
-      peakMonth,
-      genres,
-      topGenreName,
-      genreSigTrack,
+      metrics,
       surprises,
-      soundtrackOptions: [topSong, sList[1] || topSong, sList[2] || topSong],
-      artMap: masterState.artMap || {},
-      portraitMap: masterState.portraitMap || {},
-      searchHistory: masterState.searchHistory || []
+      monthlyPlays,
+      monthInitials: MONTHS_SHORT.map(m => m[0]),
+      peakMIdx,
+      peakMonthShort: MONTHS_SHORT[peakMIdx] || "Nov",
+      peakMonthName: MONTHS_FULL[peakMIdx] || "November",
+      peakMonthPlays: monthlyPlays[peakMIdx] || 0,
+      weekdayPlays,
+      peakWIdx,
+      peakWeekdayName: ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"][peakWIdx] || "Saturday",
+      biggestDay,
+      totalMinutes,
+      avgPlaysPerDay,
+      finishRate,
+      afterHoursTrack: afterHours?.title ? afterHours : (top5Songs[1] || topSong),
+      afterHoursIsReal: Boolean(afterHours?.title),
+      topSong,
+      top5Songs,
+      top12Songs,
+      top5Artists,
+      top5Genres,
+      topCountries,
+      newDiscoveriesCount,
+      newPlayPct,
+      returningPlayPct: Math.max(0, 100 - newPlayPct),
+      topDiscoveries,
+      uniqueSongs,
+      uniqueArtists,
+      uniqueAlbums,
+      soundtrackOptions: [topSong, top5Songs[1] || topSong, top5Songs[2] || topSong],
+      artMap: masterState?.artMap || {},
+      portraitMap: masterState?.portraitMap || {},
+      searchHistory: masterState?.searchHistory || []
     };
   }
 
-  initSprites() {
+  initGrain() {
     this._grainPatterns = [];
-    const probeCanvas = document.getElementById("rv-canvas");
-    const probeCtx = probeCanvas?.getContext("2d");
+    const probe = document.getElementById("rv-canvas")?.getContext("2d");
     for (let k = 0; k < 3; k++) {
       const gc = document.createElement("canvas");
-      gc.width = 128;
-      gc.height = 128;
+      gc.width = 128; gc.height = 128;
       const gctx = gc.getContext("2d");
       const img = gctx.createImageData(128, 128);
       for (let i = 0; i < img.data.length; i += 4) {
         const v = (Math.random() * 255) | 0;
-        img.data[i] = v;
-        img.data[i + 1] = v;
-        img.data[i + 2] = v;
-        img.data[i + 3] = 20;
+        img.data[i] = v; img.data[i + 1] = v; img.data[i + 2] = v; img.data[i + 3] = 20;
       }
       gctx.putImageData(img, 0, 0);
-      if (probeCtx) this._grainPatterns.push(probeCtx.createPattern(gc, "repeat"));
+      if (probe) this._grainPatterns.push(probe.createPattern(gc, "repeat"));
     }
-
-    const orbPalette = ["#F43F5E", "#F59E0B", "#818CF8", "#2DD4BF", "#A78BFA"];
-    this._orbSprites.clear();
-    orbPalette.forEach(col => {
-      const oc = document.createElement("canvas");
-      oc.width = 256;
-      oc.height = 256;
-      const octx = oc.getContext("2d");
-      const rg = octx.createRadialGradient(104, 104, 14, 128, 128, 124);
-      rg.addColorStop(0, "#FFFFFFCC");
-      rg.addColorStop(0.28, col + "DD");
-      rg.addColorStop(0.65, col + "55");
-      rg.addColorStop(1, col + "00");
-      octx.fillStyle = rg;
-      octx.beginPath();
-      octx.arc(128, 128, 124, 0, Math.PI * 2);
-      octx.fill();
-      this._orbSprites.set(col, oc);
-    });
-
-    const mc = document.createElement("canvas");
-    mc.width = 64;
-    mc.height = 64;
-    const mctx = mc.getContext("2d");
-    const mrg = mctx.createRadialGradient(32, 32, 2, 32, 32, 30);
-    mrg.addColorStop(0, "rgba(255,255,255,0.85)");
-    mrg.addColorStop(0.4, "rgba(255,255,255,0.22)");
-    mrg.addColorStop(1, "rgba(255,255,255,0)");
-    mctx.fillStyle = mrg;
-    mctx.fillRect(0, 0, 64, 64);
-    this._moteSprite = mc;
   }
 
-  getOrbSprite(color) {
-    return this._orbSprites.get(color) || this._orbSprites.get("#F43F5E");
-  }
-
-  // =========================================================================
-  // CONTINUOUS SOUNDTRACK & SEAMLESS 30s CROSSFADE LOOP
-  // =========================================================================
-
-  async startContinuousSoundtrack(idx = 0) {
-    const options = this.data?.soundtrackOptions || [];
-    const track = options[idx % Math.max(1, options.length)] || this.data.topSong;
-    this._soundtrackIdx = idx % Math.max(1, options.length);
+  async startSoundtrack(idx = 0) {
+    const opts = this.data?.soundtrackOptions || [];
+    const track = opts[idx % Math.max(1, opts.length)] || this.data.topSong;
+    this._soundtrackIdx = idx % Math.max(1, opts.length);
     this._loopFading = false;
-
     const npText = document.getElementById("rv-now-playing-text");
     if (npText) npText.textContent = `${track.title} · ${track.artist}`;
-
     try {
       await pulsePlayer.playTrackPreview(track, this.data.artMap);
       if (pulsePlayer.audio) {
@@ -231,27 +281,19 @@ export class ReplayVideoEngine {
     if (!this.isOpen || !this.isPlaying || this.isMuted) return;
     const audio = pulsePlayer.audio;
     if (!audio || !audio.src || !audio.duration || isNaN(audio.duration)) return;
-
-    const dur = audio.duration;
-    const cur = audio.currentTime;
-    const remaining = dur - cur;
-
-    if (remaining <= 1.5 && remaining > 0.08) {
+    const rem = audio.duration - audio.currentTime;
+    if (rem <= 1.5 && rem > 0.08) {
       this._loopFading = true;
-      audio.volume = Math.max(0.02, (remaining / 1.5) * 0.85);
-    } else if (remaining <= 0.08 || audio.ended) {
+      audio.volume = Math.max(0.02, (rem / 1.5) * 0.85);
+    } else if (rem <= 0.08 || audio.ended) {
       this._loopFading = false;
-      audio.currentTime = dur > 10 ? 1.5 : 0;
+      audio.currentTime = audio.duration > 10 ? 1.5 : 0;
       audio.volume = 0.05;
       audio.play().catch(() => {});
-    } else if (cur < 3.0 && audio.volume < 0.85 && !this._loopFading) {
+    } else if (audio.currentTime < 3 && audio.volume < 0.85 && !this._loopFading) {
       audio.volume = Math.min(0.85, audio.volume + 0.03);
     }
   }
-
-  // =========================================================================
-  // ASSET PRELOADING & SHELL
-  // =========================================================================
 
   loadSafeImage(url) {
     return new Promise(resolve => {
@@ -260,13 +302,7 @@ export class ReplayVideoEngine {
       img.crossOrigin = "anonymous";
       img.referrerPolicy = "no-referrer";
       img.onload = () => resolve(img);
-      img.onerror = () => {
-        const img2 = new Image();
-        img2.referrerPolicy = "no-referrer";
-        img2.onload = () => resolve(img2);
-        img2.onerror = () => resolve(null);
-        img2.src = url;
-      };
+      img.onerror = () => resolve(null);
       img.src = url;
     });
   }
@@ -276,27 +312,23 @@ export class ReplayVideoEngine {
     const seen = new Set();
     const queueTrack = (t) => {
       if (!t) return;
-      const key = t.id || t.key || t.title;
-      if (!key || seen.has(key)) return;
-      seen.add(key);
+      const k = t.id || t.key || t.title;
+      if (!k || seen.has(k)) return;
+      seen.add(k);
       const url = artEngine.getTrackArtworkUrl(t, this.data.artMap, null, { size: "hd" });
-      tasks.push(this.loadSafeImage(url).then(img => { if (img) this.artCache.set(key, img); }));
+      tasks.push(this.loadSafeImage(url).then(img => { if (img) this.artCache.set(k, img); }));
     };
-
-    this.data.topSongsList.slice(0, 16).forEach(queueTrack);
-    queueTrack(this.data.surprises?.firstSong);
-    queueTrack(this.data.surprises?.afterHours);
-    queueTrack(this.data.surprises?.singleDaySpiral);
+    this.data.top12Songs.forEach(queueTrack);
+    this.data.topDiscoveries.forEach(queueTrack);
+    queueTrack(this.data.afterHoursTrack);
     (this.data.surprises?.eras || []).forEach(e => queueTrack(e.topSong));
-
-    this.data.topArtistsList.slice(0, 5).forEach(a => {
+    this.data.top5Artists.forEach(a => {
       tasks.push(
         artEngine.getArtistPortrait(a.name, this.data.searchHistory, this.data.portraitMap, a.topTracks)
           .then(url => this.loadSafeImage(url))
           .then(img => { if (img) this.portraitCache.set(a.name, img); })
       );
     });
-
     if (!this._worldAtlasGeo && typeof d3 !== "undefined" && typeof topojson !== "undefined") {
       tasks.push(
         fetch("./assets/world-110m.json")
@@ -309,17 +341,15 @@ export class ReplayVideoEngine {
           .catch(() => {})
       );
     }
-
     await Promise.all(tasks);
   }
 
   extractAnthemColors() {
-    const img = this.getCachedArt(this.data.topSong);
+    const img = this.getArt(this.data.topSong);
     if (!img) return;
     try {
       const c = document.createElement("canvas");
-      c.width = 24;
-      c.height = 24;
+      c.width = 24; c.height = 24;
       const cx = c.getContext("2d");
       cx.drawImage(img, 0, 0, 24, 24);
       const px = cx.getImageData(0, 0, 24, 24).data;
@@ -327,7 +357,7 @@ export class ReplayVideoEngine {
       for (let i = 0; i < px.length; i += 48) {
         const r = px[i], g = px[i + 1], b = px[i + 2];
         const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-        if (lum > 36 && lum < 225) samples.push(`rgb(${r},${g},${b})`);
+        if (lum > 48 && lum < 210) samples.push(`rgb(${r},${g},${b})`);
       }
       if (samples.length >= 3) {
         this.anthemPalette = [samples[0], samples[Math.floor(samples.length / 2)], samples[samples.length - 1]];
@@ -335,9 +365,9 @@ export class ReplayVideoEngine {
     } catch (_) {}
   }
 
-  getCachedArt(t) {
+  getArt(t) {
     if (!t) return null;
-    return this.artCache.get(t.id) || this.artCache.get(t.key) || this.artCache.get(t.title) || this.artCache.get(t.songTitle) || null;
+    return this.artCache.get(t.id) || this.artCache.get(t.key) || this.artCache.get(t.title) || null;
   }
 
   renderPlayerShell() {
@@ -348,7 +378,6 @@ export class ReplayVideoEngine {
       modal.className = "wrapped-overlay";
       document.body.appendChild(modal);
     }
-
     const w = Math.round(1080 * this._renderScale);
     const h = Math.round(1920 * this._renderScale);
 
@@ -363,7 +392,7 @@ export class ReplayVideoEngine {
         </div>
 
         <div class="rv-top-hud">
-          <div class="wrapped-progress-row" id="rv-scrubber-row">
+          <div class="wrapped-progress-row" id="rv-scrubber-row" style="gap:4px;">
             ${SCENES.map((s, i) => `
               <div class="wrapped-progress-track" data-scene-idx="${i}" title="${s.name}">
                 <div class="wrapped-progress-fill" id="rv-bar-${i}"></div>
@@ -388,14 +417,14 @@ export class ReplayVideoEngine {
           <div class="rv-now-playing-pill" id="rv-now-playing-pill">
             <div class="wrapped-eq-bars playing" id="rv-eq-bars"><span></span><span></span><span></span></div>
             <span id="rv-now-playing-text">${this.data.topSong.title} · ${this.data.topSong.artist}</span>
-            <button class="wrapped-icon-btn" id="rv-cycle-track-btn" title="Switch soundtrack (#1 / #2 / #3)" aria-label="Switch soundtrack" style="width:22px;height:22px;margin-left:2px;background:transparent;border:none;">${icon("shuffle", 12)}</button>
+            <button class="wrapped-icon-btn" id="rv-cycle-track-btn" title="Switch soundtrack (#1 / #2 / #3)" aria-label="Switch soundtrack" style="width:22px;height:22px;background:transparent;border:none;">${icon("shuffle", 12)}</button>
           </div>
           <div class="rv-export-pills hidden" id="rv-export-pills">
             <button class="story-action-btn primary" id="rv-export-video-btn">
               ${icon("export", 14)} <span id="rv-export-label">Download Video</span>
             </button>
             <button class="story-action-btn" id="rv-export-png-btn">
-              ${icon("gallery", 14)} <span>Save PNG</span>
+              ${icon("gallery", 14)} <span>Save Poster PNG</span>
             </button>
             <button class="story-action-btn" id="rv-share-btn" style="flex:0 0 auto; padding:10px 14px;" aria-label="Share">
               ${icon("share", 14)}
@@ -409,15 +438,12 @@ export class ReplayVideoEngine {
   bindControls() {
     const canvas = document.getElementById("rv-canvas");
     document.getElementById("rv-close-btn").onclick = e => { e.stopPropagation(); this.close(); };
-
     document.getElementById("rv-restart-btn").onclick = e => {
       e.stopPropagation();
-      this.currentTime = 0;
-      this.isPlaying = true;
+      this.currentTime = 0; this.isPlaying = true;
       this.updatePlayPauseIcon();
-      this.startContinuousSoundtrack(this._soundtrackIdx);
+      this.startSoundtrack(this._soundtrackIdx);
     };
-
     const togglePause = () => {
       this.isPlaying = !this.isPlaying;
       this.updatePlayPauseIcon();
@@ -425,12 +451,10 @@ export class ReplayVideoEngine {
         this.lastFrameTs = performance.now();
         try { if (pulsePlayer.audio && !this.isMuted) pulsePlayer.audio.play().catch(() => {}); } catch (_) {}
       } else {
-        try { if (pulsePlayer.audio) pulsePlayer.audio.pause(); } catch (_) {}
+        try { pulsePlayer.audio?.pause(); } catch (_) {}
       }
     };
-
     document.getElementById("rv-playpause-btn").onclick = e => { e.stopPropagation(); togglePause(); };
-
     document.getElementById("rv-mute-btn").onclick = e => {
       e.stopPropagation();
       this.isMuted = !this.isMuted;
@@ -440,57 +464,44 @@ export class ReplayVideoEngine {
         if (!this.isMuted && this.isPlaying) pulsePlayer.audio.play().catch(() => {});
       }
     };
-
-    const cycleBtn = document.getElementById("rv-cycle-track-btn");
-    if (cycleBtn) {
-      cycleBtn.onclick = e => {
-        e.stopPropagation();
-        this.startContinuousSoundtrack(this._soundtrackIdx + 1);
-      };
-    }
-
+    document.getElementById("rv-cycle-track-btn")?.addEventListener("click", e => {
+      e.stopPropagation();
+      this.startSoundtrack(this._soundtrackIdx + 1);
+    });
     document.querySelectorAll("#rv-scrubber-row .wrapped-progress-track").forEach(el => {
       el.style.cursor = "pointer";
       el.onclick = e => {
         e.stopPropagation();
         const idx = parseInt(el.getAttribute("data-scene-idx"), 10);
-        if (SCENES[idx]) {
-          this.currentTime = SCENES[idx].start;
-          this.isPlaying = true;
-          this.updatePlayPauseIcon();
-        }
+        if (SCENES[idx]) { this.currentTime = SCENES[idx].start; this.isPlaying = true; this.updatePlayPauseIcon(); }
       };
     });
-
     if (canvas) {
-      let sx = 0, sy = 0;
+      let sx = 0;
       const startHold = () => {
         this._wasHold = false;
         this._holdTimer = setTimeout(() => {
-          this._wasHold = true;
-          this.isPlaying = false;
+          this._wasHold = true; this.isPlaying = false;
           this.updatePlayPauseIcon();
-          try { if (pulsePlayer.audio) pulsePlayer.audio.pause(); } catch (_) {}
+          try { pulsePlayer.audio?.pause(); } catch (_) {}
         }, 180);
       };
       const endHold = () => {
         clearTimeout(this._holdTimer);
         if (this._wasHold) {
-          this.isPlaying = true;
-          this.lastFrameTs = performance.now();
+          this.isPlaying = true; this.lastFrameTs = performance.now();
           this.updatePlayPauseIcon();
           try { if (pulsePlayer.audio && !this.isMuted) pulsePlayer.audio.play().catch(() => {}); } catch (_) {}
         }
       };
       canvas.onmousedown = startHold;
       canvas.onmouseup = endHold;
-      canvas.ontouchstart = e => { if (e.touches[0]) { sx = e.touches[0].clientX; sy = e.touches[0].clientY; } startHold(); };
+      canvas.ontouchstart = e => { sx = e.touches[0]?.clientX || 0; startHold(); };
       canvas.ontouchend = e => {
         endHold();
-        if (e.changedTouches[0] && !this._wasHold) {
+        if (!this._wasHold && e.changedTouches[0]) {
           const dx = e.changedTouches[0].clientX - sx;
-          const dy = e.changedTouches[0].clientY - sy;
-          if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy)) this.jumpScene(dx < 0 ? 1 : -1);
+          if (Math.abs(dx) > 48) this.jumpScene(dx < 0 ? 1 : -1);
         }
       };
       canvas.onclick = e => {
@@ -499,15 +510,14 @@ export class ReplayVideoEngine {
         this.jumpScene((e.clientX - rect.left) / rect.width < 0.3 ? -1 : 1);
       };
     }
-
     document.getElementById("rv-export-video-btn").onclick = e => { e.stopPropagation(); this.exportVideo(); };
     document.getElementById("rv-export-png-btn").onclick = e => { e.stopPropagation(); this.exportPng(); };
     document.getElementById("rv-share-btn").onclick = e => { e.stopPropagation(); this.sharePng(); };
-
     this._keyHandler = e => {
       if (!this.isOpen) return;
       if (e.key === "Escape") this.close();
       else if (e.key === " ") { e.preventDefault(); togglePause(); }
+      else if (e.key.toLowerCase() === "m") document.getElementById("rv-mute-btn")?.click();
       else if (e.key === "ArrowRight") this.jumpScene(1);
       else if (e.key === "ArrowLeft") this.jumpScene(-1);
     };
@@ -526,8 +536,7 @@ export class ReplayVideoEngine {
   updatePlayPauseIcon() {
     const btn = document.getElementById("rv-playpause-btn");
     if (btn) btn.innerHTML = icon(this.isPlaying ? "pause" : "play", 14);
-    const eq = document.getElementById("rv-eq-bars");
-    if (eq) eq.classList.toggle("playing", this.isPlaying);
+    document.getElementById("rv-eq-bars")?.classList.toggle("playing", this.isPlaying);
   }
 
   getSceneIndex(t) {
@@ -541,26 +550,15 @@ export class ReplayVideoEngine {
     if (!this.isOpen) return;
     const dt = Math.min(0.033, Math.max(0, (now - this.lastFrameTs) / 1000));
     this.lastFrameTs = now;
-
     if (this.isPlaying) {
       this.currentTime += dt;
       if (this.currentTime >= TOTAL_DURATION) {
-        this.currentTime = TOTAL_DURATION;
-        this.isPlaying = false;
+        this.currentTime = TOTAL_DURATION; this.isPlaying = false;
         this.updatePlayPauseIcon();
       }
     }
-
     this.frameCount++;
     const sceneIdx = this.getSceneIndex(this.currentTime);
-    this.updateHUD(sceneIdx);
-    this.updateSeamlessAudioLoop();
-    this.renderFrame(this.currentTime);
-
-    this.rafId = requestAnimationFrame(ts => this.loop(ts));
-  }
-
-  updateHUD(sceneIdx) {
     SCENES.forEach((s, i) => {
       const bar = document.getElementById(`rv-bar-${i}`);
       if (!bar) return;
@@ -568,24 +566,22 @@ export class ReplayVideoEngine {
       else if (i > sceneIdx) bar.style.width = "0%";
       else bar.style.width = `${Math.min(100, ((this.currentTime - s.start) / (s.end - s.start)) * 100)}%`;
     });
-
-    const isFinale = sceneIdx === SCENES.length - 1;
-    document.getElementById("rv-now-playing-pill")?.classList.toggle("hidden", isFinale);
-    document.getElementById("rv-export-pills")?.classList.toggle("hidden", !isFinale && this.isPlaying);
+    const isVerdict = sceneIdx === SCENES.length - 1;
+    document.getElementById("rv-now-playing-pill")?.classList.toggle("hidden", isVerdict);
+    document.getElementById("rv-export-pills")?.classList.toggle("hidden", !isVerdict && this.isPlaying);
+    this.updateSeamlessAudioLoop();
+    this.renderFrame(this.currentTime);
+    this.rafId = requestAnimationFrame(ts => this.loop(ts));
   }
 
   // =========================================================================
-  // BORDERLESS MOTION-GRAPHICS TYPOGRAPHY & PRIMITIVES
+  // KINETIC GRAPHIC PRIMITIVES (WRAPPED MOTION TOOLKIT)
   // =========================================================================
 
   clamp01(x) { return Math.max(0, Math.min(1, x)); }
   easeOutExpo(t) { const x = this.clamp01(t); return x === 1 ? 1 : 1 - Math.pow(2, -10 * x); }
-  easeOutBack(t) {
-    const x = this.clamp01(t);
-    const c1 = 1.70158;
-    const c3 = c1 + 1;
-    return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
-  }
+  easeOutBack(t) { const x = this.clamp01(t); const c1 = 1.70158; return 1 + (c1 + 1) * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); }
+  beatPulse(t, speed = 6.2) { return 1 + 0.025 * Math.pow(0.5 + 0.5 * Math.sin(t * speed), 3); }
 
   resetPass(ctx) {
     ctx.filter = "none";
@@ -593,482 +589,134 @@ export class ReplayVideoEngine {
     ctx.globalAlpha = 1;
     ctx.shadowColor = "transparent";
     ctx.shadowBlur = 0;
+    if ("letterSpacing" in ctx) ctx.letterSpacing = "0px";
   }
+
+  setTracking(ctx, val) { if ("letterSpacing" in ctx) ctx.letterSpacing = val; }
 
   hexToRgba(hex, a) {
-    const clean = (hex || "#F43F5E").replace("#", "");
+    const clean = (hex || "#FF2E63").replace("#", "");
     const num = parseInt(clean.length === 3 ? clean.split("").map(x => x + x).join("") : clean, 16);
-    const r = (num >> 16) & 255, g = (num >> 8) & 255, b = num & 255;
-    return `rgba(${r},${g},${b},${a})`;
+    return `rgba(${(num >> 16) & 255},${(num >> 8) & 255},${num & 255},${a})`;
   }
 
-  drawPrebakedGrain(ctx, W, H, opacity = 0.055) {
-    if (!this._grainPatterns.length) return;
-    const pat = this._grainPatterns[Math.floor(this.frameCount / 3) % this._grainPatterns.length];
-    if (!pat) return;
-    ctx.save();
-    ctx.globalAlpha = opacity;
-    ctx.fillStyle = pat;
-    ctx.fillRect(0, 0, W, H);
-    ctx.restore();
-  }
-
-  drawAmbientMotes(ctx, W, H, t) {
-    if (!this._moteSprite) return;
-    ctx.save();
-    ctx.globalCompositeOperation = "lighter";
-    for (let i = 0; i < 12; i++) {
-      const mx = ((i * 173 + t * (14 + (i % 4) * 5)) % (W + 120)) - 60;
-      const my = H - ((t * (28 + (i % 3) * 10) + i * 160) % (H + 120));
-      const sz = 28 + (i % 4) * 14;
-      ctx.globalAlpha = 0.14 + 0.10 * Math.sin(t * 2 + i);
-      ctx.drawImage(this._moteSprite, mx - sz / 2, my - sz / 2, sz, sz);
-    }
-    ctx.restore();
-  }
-
-  drawArtOrFallback(ctx, img, x, y, w, h, r = 24, alpha = 1, label = "M") {
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.beginPath();
-    ctx.roundRect(x, y, w, h, r);
-    ctx.clip();
-    if (img) {
-      try { ctx.drawImage(img, x, y, w, h); } catch (_) { this.drawGradientFallback(ctx, x, y, w, h, label); }
-    } else {
-      this.drawGradientFallback(ctx, x, y, w, h, label);
-    }
-    ctx.restore();
-  }
-
-  drawGradientFallback(ctx, x, y, w, h, label = "M") {
-    const g = ctx.createLinearGradient(x, y, x + w, y + h);
-    g.addColorStop(0, "#F43F5E");
-    g.addColorStop(1, "#6366F1");
-    ctx.fillStyle = g;
-    ctx.fillRect(x, y, w, h);
-    ctx.fillStyle = "rgba(255,255,255,0.88)";
-    ctx.font = `800 ${Math.round(w * 0.34)}px ${SYS_FONT}`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText((label || "M").slice(0, 2).toUpperCase(), x + w / 2, y + h / 2);
-  }
-
-  drawKicker(ctx, text, x, y, color = "rgba(255,255,255,0.68)", slideP = 1) {
-    const p = this.easeOutExpo(slideP);
-    ctx.save();
-    this.resetPass(ctx);
-    ctx.globalAlpha = p;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillStyle = color;
-    ctx.font = `700 20px ${SYS_FONT}`;
-    const tracked = String(text || "").toUpperCase().split("").join(" ");
-    ctx.fillText(tracked, x, y + (1 - p) * 24);
-    ctx.restore();
-  }
-
-  // Masked Baseline Slide-Up + Dynamic Scale Expansion (1.14 -> 1.0)
-  drawKineticHero(ctx, text, x, y, maxW, startSize, minSize, weight = 900, color = "#FFFFFF", slideP = 1) {
-    const safe = String(text || "");
-    const p = this.easeOutExpo(slideP);
+  fitText(ctx, text, maxW, startSize, minSize, stack = DISPLAY, weight = 700) {
+    const s = String(text || "");
     let size = startSize;
-    ctx.save();
-    this.resetPass(ctx);
-    ctx.font = `${weight} ${size}px ${SYS_FONT}`;
-    while (size > minSize && ctx.measureText(safe).width > maxW * 1.9) {
+    ctx.font = `${weight} ${size}px ${stack}`;
+    while (size > minSize && ctx.measureText(s).width > maxW) {
       size -= 2;
-      ctx.font = `${weight} ${size}px ${SYS_FONT}`;
+      ctx.font = `${weight} ${size}px ${stack}`;
     }
+    return size;
+  }
 
-    const words = safe.split(" ");
-    const lines = [];
-    let line = "";
-    for (const word of words) {
-      const test = line ? `${line} ${word}` : word;
-      if (ctx.measureText(test).width > maxW && line) {
-        lines.push(line);
-        line = word;
-        if (lines.length === 2) break;
-      } else {
-        line = test;
+  truncateText(ctx, text, maxW) {
+    const s = String(text || "").trim();
+    if (!s || ctx.measureText(s).width <= maxW) return s;
+    const ell = "…";
+    let lo = 0, hi = s.length;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (ctx.measureText(s.slice(0, mid) + ell).width <= maxW) lo = mid;
+      else hi = mid - 1;
+    }
+    return s.slice(0, Math.max(1, lo)).trimEnd() + ell;
+  }
+
+  // Sweeping bold diagonal wavy ribbons (single harmonized palette)
+  drawWaveRibbons(ctx, W, H, t, colors, lineWidth = 88, alpha = 0.85, angle = -0.22) {
+    ctx.save();
+    ctx.translate(W / 2, H / 2);
+    ctx.rotate(angle);
+    ctx.globalAlpha = alpha;
+    colors.forEach((col, i) => {
+      const baseY = -620 + i * (lineWidth * 1.45);
+      ctx.beginPath();
+      for (let x = -1100; x <= 1100; x += 48) {
+        const y = baseY + Math.sin(x * 0.0042 + t * 2.2 + i * 0.9) * 58;
+        if (x === -1100) ctx.moveTo(x, y); else ctx.lineTo(x, y);
       }
-    }
-    if (line && lines.length < 2) lines.push(line);
-    if (lines.length === 0) lines.push(safe.slice(0, 24));
-
-    const lh = size * 1.14;
-    const startY = y - ((lines.length - 1) * lh) / 2;
-
-    lines.forEach((l, i) => {
-      const lineP = this.easeOutExpo(slideP - i * 0.06);
-      const ly = startY + i * lh;
-      const scale = 1.14 - 0.14 * lineP;
-      const ySlide = (1 - lineP) * 44;
-
-      ctx.save();
-      // Masked line clip box
-      ctx.beginPath();
-      ctx.rect(x - maxW * 0.65, ly - lh * 0.65, maxW * 1.3, lh * 1.3);
-      ctx.clip();
-
-      ctx.translate(x, ly + ySlide);
-      ctx.scale(scale, scale);
-      ctx.globalAlpha = lineP;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.font = `${weight} ${size}px ${SYS_FONT}`;
-
-      ctx.fillStyle = "rgba(0,0,0,0.42)";
-      ctx.fillText(l, 0, 3);
-      ctx.fillStyle = color;
-      ctx.fillText(l, 0, 0);
-      ctx.restore();
-    });
-    ctx.restore();
-  }
-
-  // Inline Typographic Highlight Accent (No box needed)
-  drawHighlightedSentence(ctx, segments, x, y, fontSize = 34, slideP = 1) {
-    const p = this.easeOutExpo(slideP);
-    ctx.save();
-    this.resetPass(ctx);
-    ctx.globalAlpha = p;
-    ctx.textBaseline = "middle";
-    ctx.textAlign = "left";
-
-    let totalW = 0;
-    segments.forEach(seg => {
-      ctx.font = `${seg.weight || 600} ${fontSize}px ${SYS_FONT}`;
-      totalW += ctx.measureText(seg.text).width;
-    });
-
-    let curX = x - totalW / 2;
-    const yPos = y + (1 - p) * 32;
-    segments.forEach(seg => {
-      ctx.font = `${seg.weight || 600} ${fontSize}px ${SYS_FONT}`;
-      ctx.fillStyle = "rgba(0,0,0,0.45)";
-      ctx.fillText(seg.text, curX, yPos + 2);
-      ctx.fillStyle = seg.color || "#FFFFFF";
-      ctx.fillText(seg.text, curX, yPos);
-      curX += ctx.measureText(seg.text).width;
-    });
-    ctx.restore();
-  }
-
-  // Open Editorial Data Row (Hairline divider + luminous underline bar, zero boxes)
-  drawHairlineRow(ctx, y, leftMain, leftSub, rightVal, barPct, barColor, p, img = null, rank = null) {
-    const W = 1080;
-    const padX = 100;
-    const rowW = W - padX * 2;
-    const animP = this.easeOutExpo(p);
-    const xSlide = (1 - animP) * 90;
-
-    ctx.save();
-    this.resetPass(ctx);
-    ctx.globalAlpha = animP;
-
-    let textX = padX + xSlide;
-    if (rank !== null) {
-      ctx.fillStyle = rank === 1 ? "#F43F5E" : "rgba(255,255,255,0.45)";
-      ctx.font = `900 42px ${SYS_FONT}`;
-      ctx.textAlign = "left";
-      ctx.textBaseline = "middle";
-      ctx.fillText(`0${rank}`, textX, y + 48);
-      textX += 76;
-    }
-
-    if (img) {
-      this.drawArtOrFallback(ctx, img, textX, y + 6, 84, 84, 16, animP, leftMain);
-      textX += 108;
-    }
-
-    ctx.textAlign = "left";
-    ctx.textBaseline = "middle";
-    ctx.fillStyle = "#FFFFFF";
-    ctx.font = `700 32px ${SYS_FONT}`;
-    ctx.fillText(String(leftMain || "").slice(0, 24), textX, y + 32);
-
-    if (leftSub) {
-      ctx.fillStyle = "rgba(255,255,255,0.64)";
-      ctx.font = `500 24px ${SYS_FONT}`;
-      ctx.fillText(String(leftSub).slice(0, 30), textX, y + 68);
-    }
-
-    ctx.textAlign = "right";
-    ctx.fillStyle = barColor || "#FFFFFF";
-    ctx.font = `800 32px ${SYS_FONT}`;
-    ctx.fillText(rightVal, W - padX + xSlide, y + 34);
-
-    // Sleek 3px luminous underline bar beneath right value / row
-    const barW = 240;
-    const barX = W - padX - barW + xSlide;
-    ctx.fillStyle = "rgba(255,255,255,0.12)";
-    ctx.fillRect(barX, y + 66, barW, 3);
-    ctx.fillStyle = barColor || "#F43F5E";
-    ctx.fillRect(barX, y + 66, barW * this.clamp01(barPct) * animP, 3);
-
-    // 1px hairline gradient divider
-    const div = ctx.createLinearGradient(padX, 0, W - padX, 0);
-    div.addColorStop(0, "rgba(255,255,255,0.14)");
-    div.addColorStop(1, "rgba(255,255,255,0.02)");
-    ctx.fillStyle = div;
-    ctx.fillRect(padX, y + 108, rowW, 1.5);
-    ctx.restore();
-  }
-
-  // =========================================================================
-  // 10 DISTINCT 60FPS BACKGROUND STYLES
-  // =========================================================================
-
-  bgExpandingPentoneArcs(ctx, W, H, t) {
-    const bg = ctx.createLinearGradient(0, 0, 0, H);
-    bg.addColorStop(0, PENTONE_HOOK[0]);
-    bg.addColorStop(0.5, "#170C3D");
-    bg.addColorStop(1, PENTONE_HOOK[0]);
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, W, H);
-
-    const maxR = Math.hypot(W, H) * 0.62;
-    const pulse = 1 + 0.035 * Math.sin(t * 4.2);
-
-    ctx.save();
-    for (let i = 0; i < 7; i++) {
-      const prog = ((t * 0.36) + i / 7) % 1;
-      const rad = Math.max(10, maxR * prog * pulse);
-      const sw = Math.max(10, rad * 0.11);
-      const color = PENTONE_HOOK[Math.min(4, Math.floor(prog * 4.99))];
-
-      ctx.beginPath();
-      ctx.arc(W / 2, H / 2, rad, 0, Math.PI * 2);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = sw;
-      ctx.globalAlpha = (1 - prog * 0.25) * 0.68;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = lineWidth;
+      ctx.lineCap = "round";
       ctx.stroke();
-    }
-    ctx.restore();
-
-    ctx.save();
-    const leftMask = ctx.createRadialGradient(-W * 0.1, H * 0.5, W * 0.08, W * 0.16, H * 0.5, W * 0.58);
-    leftMask.addColorStop(0, "rgba(13, 10, 41, 0.96)");
-    leftMask.addColorStop(0.55, "rgba(13, 10, 41, 0.72)");
-    leftMask.addColorStop(1, "rgba(13, 10, 41, 0)");
-    ctx.fillStyle = leftMask;
-    ctx.fillRect(0, 0, W, H);
-
-    const rightMask = ctx.createRadialGradient(W * 1.1, H * 0.5, W * 0.08, W * 0.84, H * 0.5, W * 0.58);
-    rightMask.addColorStop(0, "rgba(13, 10, 41, 0.96)");
-    rightMask.addColorStop(0.55, "rgba(13, 10, 41, 0.72)");
-    rightMask.addColorStop(1, "rgba(13, 10, 41, 0)");
-    ctx.fillStyle = rightMask;
-    ctx.fillRect(0, 0, W, H);
+    });
     ctx.restore();
   }
 
-  bgAlbumTunnel(ctx, W, H, localT) {
-    const g = ctx.createLinearGradient(0, 0, W, H);
-    g.addColorStop(0, "#06111C");
-    g.addColorStop(0.5, "#0E3A5D");
-    g.addColorStop(1, "#0B525B");
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, W, H);
-
-    const songs = this.data.topSongsList;
-    const count = Math.min(14, Math.max(8, songs.length));
-    for (let i = 0; i < count; i++) {
-      const zProg = ((localT * 0.28) + i / count) % 1;
-      const scale = 0.22 + Math.pow(zProg, 1.8) * 2.1;
-      const angle = i * 2.39996 + localT * 0.25;
-      const spread = 240 * scale;
-      const cx = W / 2 + Math.cos(angle) * spread * 1.25;
-      const cy = H / 2 + Math.sin(angle) * spread * 1.65;
-      const sz = 165 * scale;
-      const alpha = Math.sin(zProg * Math.PI) * 0.55;
-      const track = songs[i % songs.length];
-      this.drawArtOrFallback(ctx, this.getCachedArt(track), cx - sz / 2, cy - sz / 2, sz, sz, 20 * scale, alpha, track?.title);
-    }
-
-    const vig = ctx.createRadialGradient(W / 2, H / 2, 120, W / 2, H / 2, W * 0.75);
-    vig.addColorStop(0, "rgba(6, 17, 28, 0.75)");
-    vig.addColorStop(1, "rgba(6, 17, 28, 0.35)");
-    ctx.fillStyle = vig;
-    ctx.fillRect(0, 0, W, H);
-  }
-
-  bgSeasonalRibbon(ctx, W, H, localT) {
-    const palettes = [
-      ["#2A0817", "#F43F5E"],
-      ["#261404", "#F59E0B"],
-      ["#160B30", "#818CF8"],
-      ["#051B2E", "#2DD4BF"]
-    ];
-    const idx = Math.floor((localT / 7) * 3.99) % 4;
-    const g = ctx.createLinearGradient(0, 0, W, H);
-    g.addColorStop(0, palettes[idx][0]);
-    g.addColorStop(1, "#090910");
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, W, H);
-
+  // Plump rounded-petal Scallop Seal (editorial stamp badge replacing harsh spiky stars)
+  drawScallopSeal(ctx, cx, cy, baseR, lobeAmp, lobes, rot, fillColor, strokeColor = null) {
     ctx.save();
-    for (let r = 0; r < 5; r++) {
-      ctx.beginPath();
-      const baseY = 380 + r * 260;
-      ctx.moveTo(-80, baseY);
-      for (let x = 0; x <= W + 80; x += 100) {
-        const y = baseY + Math.sin(x * 0.004 + localT * 1.4 + r * 0.9) * 110;
-        ctx.lineTo(x, y);
-      }
-      ctx.strokeStyle = palettes[(idx + r) % 4][1];
-      ctx.lineWidth = 40 - r * 5;
-      ctx.globalAlpha = 0.22;
+    ctx.translate(cx, cy);
+    ctx.rotate(rot);
+    ctx.beginPath();
+    const steps = 160;
+    for (let i = 0; i <= steps; i++) {
+      const a = (i / steps) * Math.PI * 2;
+      const r = baseR + Math.abs(Math.cos((lobes * a) / 2)) * lobeAmp;
+      const x = Math.cos(a) * r;
+      const y = Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fillStyle = fillColor;
+    ctx.fill();
+    if (strokeColor) {
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = 3;
       ctx.stroke();
     }
     ctx.restore();
   }
 
-  bgLiquidMetaballs(ctx, W, H, localT) {
-    const g = ctx.createLinearGradient(0, 0, W, H);
-    g.addColorStop(0, "#140724");
-    g.addColorStop(0.55, "#3B0764");
-    g.addColorStop(1, "#1E1B4B");
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, W, H);
-
-    const genres = this.data.genres.length ? this.data.genres : [{ name: "Pop", percent: 100, color: "#F43F5E" }];
-    const orbColors = ["#F43F5E", "#F59E0B", "#818CF8", "#2DD4BF", "#A78BFA"];
-
+  // Sculptural Geometric Emblem: Nested rotating squircles + radial audio equalizer bars (NO bare skinny circle lines!)
+  drawSculpturalEmblem(ctx, cx, cy, radius, t, localT, primaryCol, tintCol) {
+    const enter = this.easeOutBack(localT / 0.65);
+    if (enter <= 0.01) return;
     ctx.save();
-    ctx.globalCompositeOperation = "lighter";
-    genres.forEach((gen, i) => {
-      const pct = Math.max(12, gen.percent || 20);
-      const rad = 85 + (pct / 100) * 155;
-      const cx = W * (0.26 + ((i * 0.22) % 0.52)) + Math.sin(localT * 1.15 + i * 1.7) * 58;
-      const cy = 620 + i * 145 + Math.cos(localT * 0.95 + i * 2.1) * 42;
-      const sprite = this.getOrbSprite(orbColors[i % orbColors.length]);
-      if (sprite) {
-        ctx.globalAlpha = 0.9;
-        ctx.drawImage(sprite, cx - rad, cy - rad, rad * 2, rad * 2);
-      }
-    });
+    ctx.translate(cx, cy);
+    ctx.scale(enter, enter);
+
+    // 1. Soft ambient tonal halo disc behind portrait
+    const halo = ctx.createRadialGradient(0, 0, radius * 0.3, 0, 0, radius * 1.65);
+    halo.addColorStop(0, this.hexToRgba(primaryCol, 0.34));
+    halo.addColorStop(0.6, this.hexToRgba(primaryCol, 0.10));
+    halo.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = halo;
+    ctx.beginPath(); ctx.arc(0, 0, radius * 1.65, 0, Math.PI * 2); ctx.fill();
+
+    // 2. Two rotating rounded-square (squircle) geometric frames
+    const sq1 = radius * 1.46 * this.beatPulse(t, 4.8);
+    ctx.save();
+    ctx.rotate(t * 0.16);
+    ctx.fillStyle = this.hexToRgba(primaryCol, 0.10);
+    ctx.strokeStyle = this.hexToRgba(tintCol, 0.32);
+    ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.roundRect(-sq1 / 2, -sq1 / 2, sq1, sq1, 68); ctx.fill(); ctx.stroke();
     ctx.restore();
 
-    genres.forEach((gen, i) => {
-      const pct = Math.max(12, gen.percent || 20);
-      const rad = 85 + (pct / 100) * 155;
-      const cx = W * (0.26 + ((i * 0.22) % 0.52)) + Math.sin(localT * 1.15 + i * 1.7) * 58;
-      const cy = 620 + i * 145 + Math.cos(localT * 0.95 + i * 2.1) * 42;
-      ctx.save();
-      ctx.fillStyle = "#FFFFFF";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.font = `800 ${Math.max(24, Math.round(rad * 0.22))}px ${SYS_FONT}`;
-      ctx.fillText(`${gen.percent}%`, cx, cy - 12);
-      ctx.font = `600 20px ${SYS_FONT}`;
-      ctx.fillStyle = "rgba(255,255,255,0.85)";
-      ctx.fillText(gen.name.slice(0, 14), cx, cy + 20);
-      ctx.restore();
-    });
-  }
-
-  // Scene 5: Filled Country Silhouettes + Concentric Translucent Ripple Waves (Zero dots/arcs)
-  bgRippleWorldMap(ctx, W, H, localT) {
-    ctx.fillStyle = "#090B10";
-    ctx.fillRect(0, 0, W, H);
-
-    const countries = this.data.surprises?.passport?.topCountries || [];
-    const countryMap = new Map();
-    countries.forEach(c => countryMap.set(c.country, c));
-
-    const mapX = 40, mapY = 470, mapW = W - 80, mapH = 540;
-    const centroidMap = new Map();
-
-    if (this._worldAtlasGeo && typeof d3 !== "undefined") {
-      const projection = d3.geoNaturalEarth1().fitExtent([[mapX, mapY], [mapX + mapW, mapY + mapH]], this._worldAtlasGeo);
-      const geoPath = d3.geoPath(projection, ctx);
-
-      // Build ISO lookup from COUNTRY_META via countries list or fallback ISO codes
-      const isoLookup = {
-        "India": "356",
-        "United States": "840",
-        "Japan": "392",
-        "South Korea": "410",
-        "United Kingdom": "826",
-        "Canada": "124",
-        "Germany": "276"
-      };
-      const isoToCountry = new Map();
-      countries.forEach(c => {
-        const iso = isoLookup[c.country];
-        if (iso) isoToCountry.set(iso, c);
-      });
-
-      this._worldAtlasGeo.features.forEach(feat => {
-        const match = isoToCountry.get(String(feat.id).padStart(3, "0"));
-        ctx.beginPath();
-        geoPath(feat);
-        if (match) {
-          ctx.fillStyle = this.hexToRgba(match.color, 0.72);
-          ctx.fill();
-          ctx.strokeStyle = match.color;
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
-          const cent = geoPath.centroid(feat);
-          if (cent && !isNaN(cent[0]) && !isNaN(cent[1])) {
-            centroidMap.set(match.country, { x: cent[0], y: cent[1] });
-          }
-        } else {
-          ctx.fillStyle = "#161922";
-          ctx.fill();
-          ctx.strokeStyle = "#252A37";
-          ctx.lineWidth = 1.0;
-          ctx.stroke();
-        }
-      });
-    }
-
-    // Concentric translucent ripple rings around each active country centroid
-    const maxHours = Math.max(1, ...countries.map(c => c.hours || 1));
-    countries.forEach((c, idx) => {
-      const pt = centroidMap.get(c.country) || {
-        x: mapX + ((c.lon + 180) / 360) * mapW,
-        y: mapY + ((90 - c.lat) / 180) * mapH
-      };
-      const scale = 0.7 + ((c.hours || 1) / maxHours) * 0.9;
-      for (let ring = 0; ring < 4; ring++) {
-        const prog = ((localT * 0.35 + ring * 0.25 + idx * 0.14) % 1);
-        const rad = (18 + prog * 88) * scale;
-        const alpha = (1 - prog) * 0.32;
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, rad, 0, Math.PI * 2);
-        ctx.strokeStyle = this.hexToRgba(c.color || "#F43F5E", alpha);
-        ctx.lineWidth = 2.5;
-        ctx.stroke();
-      }
-    });
-  }
-
-  bgAnthemAuraSunburst(ctx, W, H, localT) {
-    const [c1, c2, c3] = this.anthemPalette;
-    const g = ctx.createRadialGradient(W / 2, 680, 60, W / 2, H / 2, H * 0.72);
-    g.addColorStop(0, c2);
-    g.addColorStop(0.55, c1);
-    g.addColorStop(1, "#07070B");
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, W, H);
-
+    const sq2 = radius * 1.24 * this.beatPulse(t + 0.4, 4.8);
     ctx.save();
-    const cx = W / 2, cy = 670;
-    const rays = 44;
-    for (let i = 0; i < rays; i++) {
-      const ang = (i / rays) * Math.PI * 2 + localT * 0.18;
-      const len = localT < 2
-        ? 360 - localT * 85 + Math.sin(localT * 8 + i) * 22
-        : 300 + Math.sin(localT * 5.5 + i * 0.7) * 52;
+    ctx.rotate(Math.PI / 4 - t * 0.12);
+    ctx.fillStyle = this.hexToRgba(tintCol, 0.07);
+    ctx.strokeStyle = this.hexToRgba(primaryCol, 0.55);
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.roundRect(-sq2 / 2, -sq2 / 2, sq2, sq2, 56); ctx.fill(); ctx.stroke();
+    ctx.restore();
+
+    // 3. 36-bar circular audio equalizer spectrum around the frame
+    const bars = 36;
+    for (let i = 0; i < bars; i++) {
+      const a = (i / bars) * Math.PI * 2 + t * 0.18;
+      const barEnter = this.clamp01((localT - 0.15 - (i % 12) * 0.025) / 0.35);
+      const amp = (14 + 26 * Math.abs(Math.sin(t * 3.8 + i * 0.55))) * barEnter;
+      const r0 = radius + 16;
+      const r1 = r0 + amp;
       ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(ang) * 230, cy + Math.sin(ang) * 230);
-      ctx.lineTo(cx + Math.cos(ang) * (230 + len), cy + Math.sin(ang) * (230 + len));
-      ctx.strokeStyle = i % 2 === 0 ? c3 : "#FFFFFF";
-      ctx.globalAlpha = localT < 2 ? 0.34 : 0.42;
+      ctx.moveTo(Math.cos(a) * r0, Math.sin(a) * r0);
+      ctx.lineTo(Math.cos(a) * r1, Math.sin(a) * r1);
+      ctx.strokeStyle = i % 3 === 0 ? tintCol : this.hexToRgba(primaryCol, 0.78);
       ctx.lineWidth = 5;
       ctx.lineCap = "round";
       ctx.stroke();
@@ -1076,630 +724,1126 @@ export class ReplayVideoEngine {
     ctx.restore();
   }
 
-  bgKineticMarquee(ctx, W, H, localT) {
-    const g = ctx.createLinearGradient(0, 0, W, H);
-    g.addColorStop(0, "#1B060B");
-    g.addColorStop(0.5, "#4C0519");
-    g.addColorStop(1, "#180A04");
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, W, H);
-
+  // Architectural single-palette vector backdrop shapes (arches, halftone, steps, pills)
+  drawArchitecturalShapes(ctx, W, H, t, colA, colB, variant = "arches") {
     ctx.save();
-    ctx.translate(W / 2, H / 2);
-    ctx.rotate(-0.18);
-    ctx.font = `900 138px ${SYS_FONT}`;
-    ctx.textBaseline = "middle";
-    const phrase = `ON REPEAT · ${this.data.yearLabel} · TOP 5 · `;
-    for (let row = -5; row <= 5; row++) {
-      const dir = row % 2 === 0 ? 1 : -1;
-      const offset = ((localT * 110 * dir) % 900);
-      ctx.fillStyle = row % 2 === 0 ? "rgba(244, 63, 94, 0.10)" : "rgba(245, 158, 11, 0.08)";
-      ctx.fillText(phrase.repeat(3), -1400 + offset, row * 210);
+    if (variant === "arches") {
+      // Bold overlapping tonal quarter-circle arches
+      ctx.fillStyle = colA;
+      ctx.beginPath(); ctx.arc(0, 0, 560 + Math.sin(t * 0.8) * 18, 0, Math.PI / 2); ctx.lineTo(0, 0); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.arc(W, H, 620 + Math.cos(t * 0.7) * 20, Math.PI, Math.PI * 1.5); ctx.lineTo(W, H); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = colB;
+      ctx.beginPath(); ctx.arc(W, 380, 320, Math.PI * 0.5, Math.PI * 1.5); ctx.closePath(); ctx.fill();
+    } else if (variant === "pills") {
+      // Drifting architectural tilted stadium pills
+      for (let i = 0; i < 6; i++) {
+        const px = 140 + (i % 3) * 390 + Math.sin(t * 0.6 + i) * 24;
+        const py = 260 + Math.floor(i / 3) * 860 + ((t * 32 * (i % 2 === 0 ? 1 : -1)) % 140);
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(-0.35);
+        ctx.fillStyle = i % 2 === 0 ? colA : colB;
+        ctx.beginPath(); ctx.roundRect(-140, -52, 280, 104, 52); ctx.fill();
+        ctx.restore();
+      }
+    } else if (variant === "steps") {
+      // Subtle angled Bauhaus geometric bands
+      ctx.fillStyle = colA;
+      for (let i = -2; i < 10; i++) {
+        const y = ((i * 250 - t * 50) % (H + 450)) - 220;
+        ctx.beginPath();
+        ctx.moveTo(-40, y); ctx.lineTo(W + 40, y - 160);
+        ctx.lineTo(W + 40, y - 92); ctx.lineTo(-40, y + 68);
+        ctx.closePath(); ctx.fill();
+      }
+    } else if (variant === "squircles") {
+      // Concentric soft geometric rounded squares pulsing gently in background
+      for (let i = 0; i < 4; i++) {
+        const sz = 440 + i * 250 + Math.sin(t * 1.1 - i * 0.6) * 16;
+        ctx.save();
+        ctx.translate(W / 2, H / 2);
+        ctx.rotate((i % 2 === 0 ? 1 : -1) * (0.12 + t * 0.04));
+        ctx.strokeStyle = i % 2 === 0 ? colA : colB;
+        ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.roundRect(-sz / 2, -sz / 2, sz, sz, 90); ctx.stroke();
+        ctx.restore();
+      }
     }
     ctx.restore();
   }
 
-  bgSpotlightOrbit(ctx, W, H, localT) {
-    const g = ctx.createRadialGradient(W / 2, 580, 40, W / 2, H / 2, H * 0.78);
-    g.addColorStop(0, "#4C0519");
-    g.addColorStop(0.45, "#1E1B4B");
-    g.addColorStop(1, "#07070B");
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, W, H);
-
+  // Rotating geometric starburst (clean subtle background stamp)
+  drawStarburst(ctx, cx, cy, outerR, innerR, points, rot, fillColor) {
     ctx.save();
-    const cx = W / 2, cy = 620;
-    [245, 305, 375].forEach((r, idx) => {
-      ctx.beginPath();
-      const rot = localT * (idx % 2 === 0 ? 0.5 : -0.35);
-      ctx.arc(cx, cy, r, rot, rot + Math.PI * 1.45);
-      ctx.strokeStyle = idx === 0 ? "#F43F5E" : idx === 1 ? "#818CF8" : "#2DD4BF";
-      ctx.lineWidth = 4;
-      ctx.globalAlpha = 0.55;
-      ctx.stroke();
-    });
-    ctx.restore();
-  }
-
-  bgNocturnalRadar(ctx, W, H, localT) {
-    const g = ctx.createLinearGradient(0, 0, 0, H);
-    g.addColorStop(0, "#050511");
-    g.addColorStop(0.55, "#111038");
-    g.addColorStop(1, "#090914");
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, W, H);
-
-    ctx.save();
-    const cx = W / 2, cy = 580;
-    [120, 210, 300].forEach(r => {
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.strokeStyle = "rgba(129, 140, 248, 0.25)";
-      ctx.lineWidth = 2;
-      ctx.stroke();
-    });
-
-    const sweepAng = -Math.PI / 2 + localT * 1.15;
+    ctx.translate(cx, cy);
+    ctx.rotate(rot);
     ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.arc(cx, cy, 300, sweepAng - 0.55, sweepAng);
+    for (let i = 0; i < points * 2; i++) {
+      const r = i % 2 === 0 ? outerR : innerR;
+      const a = (i / (points * 2)) * Math.PI * 2;
+      const x = Math.cos(a) * r, y = Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
     ctx.closePath();
-    ctx.fillStyle = "rgba(45, 212, 191, 0.16)";
+    ctx.fillStyle = fillColor;
     ctx.fill();
     ctx.restore();
   }
 
-  bgHolographicFinale(ctx, W, H, localT) {
-    const g = ctx.createLinearGradient(0, 0, W, H);
-    g.addColorStop(0, "#0A0714");
-    g.addColorStop(0.5, "#1A0B2E");
-    g.addColorStop(1, "#0B1120");
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, W, H);
-
-    const spriteA = this.getOrbSprite("#F43F5E");
-    const spriteB = this.getOrbSprite("#818CF8");
+  // Minimal tonal floating motes (replaces multi-color party confetti!)
+  drawConfetti(ctx, W, H, t, colors, count = 12) {
     ctx.save();
-    ctx.globalCompositeOperation = "lighter";
-    for (let i = 0; i < 8; i++) {
-      const bx = ((i * 210 + localT * 28) % (W + 160)) - 80;
-      const by = H - ((localT * 48 + i * 190) % (H + 160));
-      const sz = 90 + (i % 3) * 45;
-      ctx.globalAlpha = 0.28;
-      ctx.drawImage(i % 2 === 0 ? spriteA : spriteB, bx - sz / 2, by - sz / 2, sz, sz);
+    for (let i = 0; i < count; i++) {
+      const rx = ((Math.sin(i * 19.31) * 43758.54) % 1 + 1) % 1;
+      const x = 60 + rx * (W - 120) + Math.sin(t * 0.9 + i) * 18;
+      const y = ((i * 271 + t * (28 + (i % 3) * 10)) % (H + 100)) - 50;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(t * 0.6 + i);
+      ctx.fillStyle = colors[i % colors.length];
+      ctx.globalAlpha = 0.28 + 0.14 * Math.sin(t * 2 + i);
+      if (i % 2 === 0) {
+        ctx.beginPath(); ctx.roundRect(-10, -4, 20, 8, 4); ctx.fill();
+      } else {
+        ctx.beginPath(); ctx.arc(0, 0, 5 + (i % 3) * 2, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
     }
     ctx.restore();
   }
 
-  // =========================================================================
-  // MAIN FRAME RENDERER (BORDERLESS KINETIC FOREGROUND)
-  // =========================================================================
-
-  renderFrame(t, forceFullScale = false) {
-    const canvas = document.getElementById("rv-canvas");
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    const W = 1080, H = 1920;
-
-    const sceneIdx = this.getSceneIndex(t);
-    const scene = SCENES[sceneIdx];
-    const localT = Math.max(0, t - scene.start);
-    const sceneDur = Math.max(1, scene.end - scene.start);
-    const d = this.data;
-
+  // True object-fit: cover cropping with crisp poster border
+  drawArt(ctx, img, x, y, w, h, r = 24, alpha = 1, label = "M", borderColor = "rgba(255,255,255,0.28)") {
     ctx.save();
-    if (!forceFullScale && this._renderScale !== 1) {
-      ctx.scale(this._renderScale, this._renderScale);
+    ctx.globalAlpha = alpha;
+    ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.clip();
+    if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      try {
+        const iw = img.naturalWidth, ih = img.naturalHeight;
+        const targetRatio = w / h, imgRatio = iw / ih;
+        let sx = 0, sy = 0, sw = iw, sh = ih;
+        if (imgRatio > targetRatio) { sw = ih * targetRatio; sx = (iw - sw) / 2; }
+        else if (imgRatio < targetRatio) { sh = iw / targetRatio; sy = (ih - sh) / 2; }
+        ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
+      } catch (_) { this.drawFallback(ctx, x, y, w, h, label); }
+    } else if (img) {
+      try { ctx.drawImage(img, x, y, w, h); } catch (_) { this.drawFallback(ctx, x, y, w, h, label); }
+    } else {
+      this.drawFallback(ctx, x, y, w, h, label);
     }
+    ctx.restore();
+    if (borderColor && alpha > 0.1) {
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.beginPath(); ctx.roundRect(x, y, w, h, r);
+      ctx.strokeStyle = borderColor; ctx.lineWidth = 3; ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  drawFallback(ctx, x, y, w, h, label = "M") {
+    const g = ctx.createLinearGradient(x, y, x + w, y + h);
+    g.addColorStop(0, "#6D28D9"); g.addColorStop(1, "#EC4899");
+    ctx.fillStyle = g; ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = `800 ${Math.round(Math.min(w, h) * 0.36)}px ${DISPLAY}`;
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(String(label || "M").slice(0, 2).toUpperCase(), x + w / 2, y + h / 2);
+  }
+
+  drawGrain(ctx, W, H) {
+    if (!this._grainPatterns.length) return;
+    const pat = this._grainPatterns[Math.floor(this.frameCount / 3) % this._grainPatterns.length];
+    if (pat) {
+      ctx.save(); ctx.globalAlpha = 0.055; ctx.fillStyle = pat; ctx.fillRect(0, 0, W, H); ctx.restore();
+    }
+  }
+
+  drawPosterHeader(ctx, kicker, headline, sub, localT, fg = "#FFFFFF", kickerColor = "#FFE600", topY = 225) {
+    ctx.save();
     this.resetPass(ctx);
-
-    const transDur = 0.45;
-    if (localT < transDur && sceneIdx > 0) {
-      const p = this.easeOutExpo(localT / transDur);
-      if (scene.transition === "whip") {
-        ctx.translate((1 - p) * W * 0.24, 0);
-      } else if (scene.transition === "zoom") {
-        const sc = 0.90 + 0.10 * p;
-        ctx.translate(W / 2, H / 2);
-        ctx.scale(sc, sc);
-        ctx.translate(-W / 2, -H / 2);
-      } else if (scene.transition === "curtain") {
-        ctx.beginPath();
-        ctx.rect(0, H * (1 - p), W, H * p);
-        ctx.clip();
-      } else if (scene.transition === "iris") {
-        ctx.beginPath();
-        ctx.arc(W / 2, H / 2, Math.hypot(W, H) * 0.65 * p, 0, Math.PI * 2);
-        ctx.clip();
-      }
+    if (kicker) {
+      this.setTracking(ctx, "4px");
+      this.drawMaskedText(ctx, String(kicker).toUpperCase(), 540, topY, `800 22px ${SANS}`, kickerColor, localT, 0.04, 0.50);
+      this.setTracking(ctx, "0px");
     }
+    if (headline) {
+      const sz = this.fitText(ctx, headline, 920, 78, 40, DISPLAY, 700);
+      this.setTracking(ctx, "-2px");
+      this.drawMaskedText(ctx, String(headline), 540, topY + 68, `700 ${sz}px ${DISPLAY}`, fg, localT, 0.14, 0.58);
+      this.setTracking(ctx, "0px");
+    }
+    if (sub) {
+      const subSz = this.fitText(ctx, sub, 880, 28, 19, SANS, 600);
+      const subCol = fg === "#0A0A0F" ? "rgba(10,10,15,0.74)" : "rgba(255,255,255,0.88)";
+      this.drawMaskedText(ctx, String(sub), 540, topY + 132, `600 ${subSz}px ${SANS}`, subCol, localT, 0.26, 0.55);
+    }
+    ctx.restore();
+  }
 
+  // Smooth Catmull-Rom spline passing EXACTLY through every data point
+  traceSmoothSpline(ctx, pts, moveFirst = true) {
+    if (pts.length < 2) return;
+    if (moveFirst) ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[i === 0 ? i : i - 1];
+      const p1 = pts[i];
+      const p2 = pts[i + 1];
+      const p3 = pts[i + 2 < pts.length ? i + 2 : i + 1];
+      ctx.bezierCurveTo(
+        p1.x + (p2.x - p0.x) / 6, p1.y + (p2.y - p0.y) / 6,
+        p2.x - (p3.x - p1.x) / 6, p2.y - (p3.y - p1.y) / 6,
+        p2.x, p2.y
+      );
+    }
+  }
+
+  // Open editorial leaderboard row (zero heavy boxes, staggered element reveals, sharp contrast)
+  drawBoldRow(ctx, y, rank, img, title, sub, valStr, barPct, barCol, fg, p, rankCol = null) {
+    const anim = this.easeOutExpo(p);
+    if (anim <= 0.01) return;
+    const padX = 82;
+    const isLightBg = fg === "#0A0A0F" || fg === "#09090B";
     ctx.save();
-    const kbScale = 1 + 0.04 * (localT / sceneDur);
+    this.resetPass(ctx);
+    ctx.globalAlpha = this.clamp01(anim * 1.4);
+    let x = padX + (1 - anim) * 56;
+    if (rank !== null) {
+      const rPop = this.easeOutBack(Math.min(1, p * 1.35));
+      ctx.save();
+      ctx.translate(x + 18, y + 48);
+      ctx.scale(rPop, rPop);
+      ctx.fillStyle = rankCol || (rank === 1 ? barCol : (isLightBg ? "rgba(10,10,15,0.48)" : "rgba(255,255,255,0.58)"));
+      ctx.font = `800 36px ${DISPLAY}`;
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(String(rank), 0, 0);
+      ctx.restore();
+      x += 58;
+    }
+    if (img !== undefined) {
+      const artRadius = rank === null ? 18 : 22;
+      const imgPop = this.easeOutBack(Math.min(1, p * 1.25));
+      ctx.save();
+      ctx.translate(x + 44, y + 48);
+      ctx.scale(0.86 + 0.14 * imgPop, 0.86 + 0.14 * imgPop);
+      this.drawArt(ctx, img, -44, -44, 88, 88, artRadius, 1, title, isLightBg ? "rgba(0,0,0,0.16)" : "rgba(255,255,255,0.28)");
+      ctx.restore();
+      x += 112;
+    }
+    const rightW = 216;
+    const maxTextW = (1080 - padX - rightW - 24) - x;
+    ctx.textAlign = "left"; ctx.textBaseline = "middle";
+    ctx.fillStyle = fg; ctx.font = `800 31px ${SANS}`;
+    ctx.fillText(this.truncateText(ctx, title, maxTextW), x, sub ? y + 32 : y + 48);
+    if (sub) {
+      ctx.fillStyle = isLightBg ? "rgba(10,10,15,0.72)" : "rgba(255,255,255,0.76)";
+      ctx.font = `600 22px ${SANS}`;
+      ctx.fillText(this.truncateText(ctx, sub, maxTextW), x, y + 66);
+    }
+    ctx.textAlign = "right";
+    ctx.fillStyle = fg; ctx.font = `800 29px ${DISPLAY}`;
+    ctx.fillText(valStr, 1080 - padX, y + 34);
+    const bx = 1080 - padX - rightW, by = y + 62;
+    ctx.fillStyle = isLightBg ? "rgba(0,0,0,0.14)" : "rgba(255,255,255,0.14)";
+    ctx.beginPath(); ctx.roundRect(bx, by, rightW, 10, 5); ctx.fill();
+    ctx.fillStyle = barCol;
+    ctx.beginPath(); ctx.roundRect(bx, by, Math.max(10, rightW * this.clamp01(barPct) * anim), 10, 5); ctx.fill();
+    ctx.fillStyle = isLightBg ? "rgba(0,0,0,0.10)" : "rgba(255,255,255,0.12)";
+    ctx.fillRect(padX, y + 114, 1080 - padX * 2, 1.5);
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // 12 VIBRANT WRAPPED-STYLE SCENES
+  // =========================================================================
+
+  // Masked After-Effects style baseline text reveal (clips cleanly to line rect!)
+  drawMaskedText(ctx, text, x, y, font, color, localT, delay = 0, dur = 0.55, align = "center", outP = 0) {
+    const inP = this.easeOutExpo((localT - delay) / dur);
+    if (inP <= 0.01 && outP <= 0.01) return;
+    ctx.save();
+    ctx.font = font;
+    ctx.textAlign = align;
+    ctx.textBaseline = "middle";
+    const pxMatch = font.match(/(\d+(?:\.\d+)?)px/);
+    const fh = (pxMatch ? parseFloat(pxMatch[1]) : 48) * 1.38;
+    ctx.beginPath();
+    ctx.rect(0, y - fh / 2, 1080, fh);
+    ctx.clip();
+    const yOff = (1 - inP) * fh - outP * fh * 0.9;
+    ctx.globalAlpha = this.clamp01(inP * 1.4) * (1 - outP * 0.9);
+    ctx.fillStyle = color;
+    ctx.fillText(String(text || ""), x, y + yOff);
+    ctx.restore();
+  }
+
+  easeInOutCubic(t) {
+    const x = this.clamp01(t);
+    return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+  }
+
+  // True 2-scene dual-pass compositor: renders BOTH outgoing & incoming scenes
+  // with portal iris, whip-pan, zoom-through, and diagonal curtain transitions!
+  renderSceneByIndex(ctx, idx, W, H, t, localT, d, m) {
+    ctx.save();
+    this.resetPass(ctx);
+    // Subtle continuous Ken Burns camera breath so NO frame ever feels frozen
+    const scDur = SCENES[idx].end - SCENES[idx].start;
+    const camZoom = 1 + 0.035 * this.clamp01(localT / scDur);
     ctx.translate(W / 2, H / 2);
-    ctx.scale(kbScale, kbScale);
+    ctx.scale(camZoom, camZoom);
     ctx.translate(-W / 2, -H / 2);
 
-    const bgHandlers = [
-      () => this.bgExpandingPentoneArcs(ctx, W, H, t),
-      () => this.bgAlbumTunnel(ctx, W, H, localT),
-      () => this.bgSeasonalRibbon(ctx, W, H, localT),
-      () => this.bgLiquidMetaballs(ctx, W, H, localT),
-      () => this.bgRippleWorldMap(ctx, W, H, localT),
-      () => this.bgAnthemAuraSunburst(ctx, W, H, localT),
-      () => this.bgKineticMarquee(ctx, W, H, localT),
-      () => this.bgSpotlightOrbit(ctx, W, H, localT),
-      () => this.bgNocturnalRadar(ctx, W, H, localT),
-      () => this.bgHolographicFinale(ctx, W, H, localT)
-    ];
-    bgHandlers[sceneIdx]();
+    switch (idx) {
+      case 0: this.scene1Intro(ctx, W, H, t, localT, d, m); break;
+      case 1: this.scene2Plays(ctx, W, H, t, localT, d, m); break;
+      case 2: this.scene3PeakDay(ctx, W, H, t, localT, d, m); break;
+      case 3: this.scene4Genres(ctx, W, H, t, localT, d); break;
+      case 4: this.scene5Chapters(ctx, W, H, t, localT, d); break;
+      case 5: this.scene6Global(ctx, W, H, t, localT, d); break;
+      case 6: this.scene7Pulse(ctx, W, H, t, localT, d, m); break;
+      case 7: this.scene8Anthem(ctx, W, H, t, localT, d); break;
+      case 8: this.scene9Top5Songs(ctx, W, H, t, localT, d); break;
+      case 9: this.scene10Top5Artists(ctx, W, H, t, localT, d); break;
+      case 10: this.scene11AfterHours(ctx, W, H, t, localT, d); break;
+      case 11: this.scene12Discoveries(ctx, W, H, t, localT, d); break;
+      default: this.scene13Verdict(ctx, W, H, t, localT, d, m); break;
+    }
     ctx.restore();
+  }
 
-    this.drawPrebakedGrain(ctx, W, H, 0.055);
-    this.drawAmbientMotes(ctx, W, H, t);
+  renderFrame(t, forceFull = false) {
+    const canvas = document.getElementById("rv-canvas");
+    if (!canvas || !this.data) return;
+    const ctx = canvas.getContext("2d");
+    const W = 1080, H = 1920;
+    const idx = this.getSceneIndex(t);
+    const sc = SCENES[idx];
+    const localT = Math.max(0, t - sc.start);
+    const d = this.data, m = d.metrics;
+    const TRANS_DUR = 0.62;
+
+    ctx.save();
+    if (!forceFull && this._renderScale !== 1) ctx.scale(this._renderScale, this._renderScale);
     this.resetPass(ctx);
 
-    if (sceneIdx === 0) this.drawScene0Foreground(ctx, W, H, localT, d);
-    else if (sceneIdx === 1) this.drawScene1Foreground(ctx, W, H, localT, d);
-    else if (sceneIdx === 2) this.drawScene2Foreground(ctx, W, H, localT, d);
-    else if (sceneIdx === 3) this.drawScene3Foreground(ctx, W, H, localT, d);
-    else if (sceneIdx === 4) this.drawScene4Foreground(ctx, W, H, localT, d);
-    else if (sceneIdx === 5) this.drawScene5Foreground(ctx, W, H, localT, d);
-    else if (sceneIdx === 6) this.drawScene6Foreground(ctx, W, H, localT, d);
-    else if (sceneIdx === 7) this.drawScene7Foreground(ctx, W, H, localT, d);
-    else if (sceneIdx === 8) this.drawScene8Foreground(ctx, W, H, localT, d);
-    else this.drawScene9Foreground(ctx, W, H, localT, d);
+    if (idx > 0 && localT < TRANS_DUR) {
+      const prevIdx = idx - 1;
+      const prevLocalT = t - SCENES[prevIdx].start;
+      const rawP = this.clamp01(localT / TRANS_DUR);
+      const tp = this.easeInOutCubic(rawP);
 
-    ctx.restore();
-  }
-
-  // Scene 0 (0-6s): The Hook
-  drawScene0Foreground(ctx, W, H, localT, d) {
-    this.drawKicker(ctx, "PRESS PLAY ON YOUR MEMORY", W / 2, 650, "rgba(255,245,219,0.72)", localT / 0.7);
-    this.drawKineticHero(ctx, `REPLAY ${d.yearLabel}`, W / 2, 790, 920, 122, 88, 900, "#FFFFFF", (localT - 0.15) / 0.85);
-    this.drawHighlightedSentence(
-      ctx,
-      [
-        { text: `${formatNumber(d.totalHoursNum)} hours `, color: "#FBBF24", weight: 800 },
-        { text: "of late nights, loops & obsessions.", color: "rgba(255,255,255,0.82)", weight: 600 }
-      ],
-      W / 2, 980, 34, (localT - 0.35) / 0.85
-    );
-  }
-
-  // Scene 1 (6-12s): First Play & Total Scale (Borderless)
-  drawScene1Foreground(ctx, W, H, localT, d) {
-    const fs = d.surprises?.firstSong;
-    this.drawKicker(ctx, fs ? `IT ALL BEGAN ON ${fs.formattedDate}` : `YOUR ${d.yearLabel} IN NUMBERS`, W / 2, 280, "#2DD4BF", localT / 0.7);
-
-    if (fs) {
-      this.drawArtOrFallback(ctx, this.getCachedArt(fs), W / 2 - 56, 335, 112, 112, 22, this.easeOutExpo(localT / 0.8), fs.title);
-      this.drawKineticHero(ctx, `${fs.title}`, W / 2, 488, 820, 34, 24, 700, "#FFFFFF", (localT - 0.1) / 0.8);
-      this.drawKineticHero(ctx, fs.artist, W / 2, 530, 760, 24, 18, 500, "rgba(255,255,255,0.68)", (localT - 0.15) / 0.8);
-    }
-
-    const p = this.easeOutExpo(localT / 1.3);
-    const hrs = Math.round(d.totalHoursNum * p);
-    const beat = 1 + 0.018 * Math.sin(localT * 4.5);
-    ctx.save();
-    ctx.translate(W / 2, 870);
-    ctx.scale(beat, beat);
-    ctx.textAlign = "center";
-    ctx.fillStyle = "#FFFFFF";
-    ctx.font = `900 176px ${SYS_FONT}`;
-    ctx.fillText(`${formatNumber(hrs)}`, 0, 0);
-    ctx.fillStyle = "#2DD4BF";
-    ctx.font = `800 36px ${SYS_FONT}`;
-    ctx.fillText("HOURS", 0, 116);
-    ctx.restore();
-
-    this.drawHighlightedSentence(
-      ctx,
-      [
-        { text: "That's ", color: "rgba(255,255,255,0.70)", weight: 500 },
-        { text: `${d.nonStopDays} straight days`, color: "#FBBF24", weight: 800 },
-        { text: ` — ${d.kpis.activeDaysRatio}% of the year.`, color: "rgba(255,255,255,0.70)", weight: 500 }
-      ],
-      W / 2, 1190, 34, (localT - 0.25) / 0.9
-    );
-  }
-
-  // Scene 2 (12-19s): 4 Musical Eras (Floating Borderless Polaroids)
-  drawScene2Foreground(ctx, W, H, localT, d) {
-    this.drawKicker(ctx, "FOUR CHAPTERS. ONE SOUNDTRACK.", W / 2, 260, "#F59E0B", localT / 0.7);
-    const peakText = d.peakMonth?.month
-      ? `${formatMonthFull(d.peakMonth.month)} hit hardest — ${d.peakMonth.totalHours} hours.`
-      : "Every chapter had its own anthem.";
-    this.drawKineticHero(ctx, peakText, W / 2, 355, 880, 40, 28, 800, "#FFFFFF", localT / 0.85);
-
-    const eras = d.surprises?.eras || [];
-    const cardW = 390;
-    eras.slice(0, 4).forEach((era, i) => {
-      const col = i % 2;
-      const row = Math.floor(i / 2);
-      const cx = 290 + col * 500;
-      const cy = 720 + row * 480;
-      const pop = this.easeOutBack((localT - i * 0.20) / 0.7);
-
+      // 1. Outgoing scene (continues animating smoothly as it exits!)
       ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate((i % 2 === 0 ? -0.035 : 0.035) * pop);
-      ctx.scale(0.84 + 0.16 * pop, 0.84 + 0.16 * pop);
-      ctx.globalAlpha = pop;
-
-      this.drawArtOrFallback(ctx, this.getCachedArt(era.topSong), -cardW / 2, -160, cardW, 250, 26, 1, era.topArtist);
-      ctx.textAlign = "center";
-      ctx.fillStyle = era.colors[0];
-      ctx.font = `800 22px ${SYS_FONT}`;
-      ctx.fillText(`${era.monthsLabel.toUpperCase()} · ${era.hours}H`, 0, 125);
-      ctx.fillStyle = "#FFFFFF";
-      ctx.font = `700 28px ${SYS_FONT}`;
-      ctx.fillText((era.topSong?.title || era.topArtist).slice(0, 22), 0, 165);
-      ctx.fillStyle = "rgba(255,255,255,0.68)";
-      ctx.font = `500 22px ${SYS_FONT}`;
-      ctx.fillText(era.topArtist.slice(0, 24), 0, 200);
+      if (sc.transition === "whip") {
+        ctx.translate(-tp * W * 0.45, 0);
+        ctx.globalAlpha = 1 - tp * 0.25;
+      } else if (sc.transition === "slideUp") {
+        ctx.translate(0, -tp * H * 0.22);
+      } else if (sc.transition === "zoom") {
+        const zs = 1 + tp * 0.55;
+        ctx.translate(W / 2, H / 2); ctx.scale(zs, zs); ctx.translate(-W / 2, -H / 2);
+      }
+      this.renderSceneByIndex(ctx, prevIdx, W, H, t, prevLocalT, d, m);
       ctx.restore();
-    });
-  }
 
-  // Scene 3 (19-26s): Genre Universe (Borderless Hairline Rows)
-  drawScene3Foreground(ctx, W, H, localT, d) {
-    this.drawKicker(ctx, "YOUR SONIC GRAVITY", W / 2, 255, "#F43F5E", localT / 0.7);
-    this.drawKineticHero(ctx, d.topGenreName, W / 2, 350, 900, 76, 48, 900, "#FFFFFF", (localT - 0.15) / 0.8);
-    this.drawHighlightedSentence(
-      ctx,
-      [
-        { text: `${d.genres[0]?.percent || 100}% of your year `, color: "#F59E0B", weight: 800 },
-        { text: `anchored by ${d.genreSigTrack.title.slice(0, 22)}`, color: "rgba(255,255,255,0.75)", weight: 600 }
-      ],
-      W / 2, 455, 30, (localT - 0.3) / 0.8
-    );
-
-    const orbColors = ["#F43F5E", "#F59E0B", "#818CF8", "#2DD4BF"];
-    d.genres.slice(0, 4).forEach((g, i) => {
-      this.drawHairlineRow(
-        ctx,
-        1300 + i * 114,
-        g.name,
-        null,
-        `${g.percent}%`,
-        (g.percent || 0) / 100,
-        orbColors[i % orbColors.length],
-        localT - i * 0.14
-      );
-    });
-  }
-
-  // Scene 4 (26-33s): Global Sound Passport (Borderless Hairline Rows)
-  drawScene4Foreground(ctx, W, H, localT, d) {
-    const pass = d.surprises?.passport || { countriesExplored: 1, topCountries: [] };
-    const tc = pass.topCountries;
-    this.drawKicker(ctx, "NO BORDERS IN YOUR HEADPHONES", W / 2, 255, "#2DD4BF", localT / 0.7);
-    this.drawKineticHero(ctx, `${pluralize(pass.countriesExplored || 1, "COUNTRY", "COUNTRIES").toUpperCase()}`, W / 2, 345, 880, 74, 48, 900, "#FFFFFF", localT / 0.8);
-
-    const routeLine = tc.length >= 3
-      ? `From ${tc[1].country} to ${tc[2].country}, with ${tc[0].country} leading the way.`
-      : `With ${tc[0]?.country || "your favorites"} leading the way.`;
-    this.drawKineticHero(ctx, routeLine, W / 2, 428, 860, 30, 22, 600, "rgba(255,255,255,0.82)", localT / 0.9);
-
-    const maxPct = Math.max(1, tc[0]?.percent || 100);
-    tc.slice(0, 4).forEach((c, i) => {
-      this.drawHairlineRow(
-        ctx,
-        1090 + i * 124,
-        c.country,
-        `Top Artist: ${c.topArtist}`,
-        `${c.percent}%`,
-        (c.percent || 0) / maxPct,
-        c.color || "#2DD4BF",
-        localT - i * 0.16
-      );
-    });
-  }
-
-  // Scene 5 (33-41s): #1 Anthem (Borderless)
-  drawScene5Foreground(ctx, W, H, localT, d) {
-    this.drawKicker(ctx, "YOU COULDN'T LET THIS ONE GO", W / 2, 260, "#F59E0B", localT / 0.7);
-    if (localT < 2.0) {
-      this.drawKineticHero(ctx, "Your #1 Anthem is...", W / 2, H / 2, 840, 68, 48, 800, "#FFF5DB", localT / 0.75);
-      return;
-    }
-
-    const p = this.easeOutBack((localT - 2.0) / 0.95);
-    const beat = 1 + 0.022 * Math.sin(localT * 5.0);
-    const img = this.getCachedArt(d.topSong);
-    const sleeveSz = 490 * beat;
-    const sleeveX = W / 2 - sleeveSz / 2 - 45;
-    const sleeveY = 415 - (sleeveSz - 490) / 2;
-
-    ctx.save();
-    const vinylX = sleeveX + sleeveSz * (0.5 + 0.42 * Math.min(1, p));
-    const vinylY = sleeveY + sleeveSz / 2;
-    const vRad = 224 * beat;
-    ctx.translate(vinylX, vinylY);
-    ctx.rotate(localT * 1.4);
-
-    ctx.beginPath();
-    ctx.arc(0, 0, vRad, 0, Math.PI * 2);
-    ctx.fillStyle = "#111116";
-    ctx.fill();
-    [190, 160, 130, 100].forEach(gr => {
-      ctx.beginPath();
-      ctx.arc(0, 0, gr, 0, Math.PI * 2);
-      ctx.strokeStyle = "rgba(255,255,255,0.10)";
-      ctx.lineWidth = 2;
-      ctx.stroke();
-    });
-    this.drawArtOrFallback(ctx, img, -76, -76, 152, 152, 76, 1, d.topSong.title);
-    ctx.beginPath();
-    ctx.arc(0, 0, 14, 0, Math.PI * 2);
-    ctx.fillStyle = "#09090B";
-    ctx.fill();
-    ctx.restore();
-
-    this.drawArtOrFallback(ctx, img, sleeveX, sleeveY, sleeveSz, sleeveSz, 34, 1, d.topSong.title);
-
-    this.drawKineticHero(ctx, d.topSong.title, W / 2, 1060, 880, 70, 42, 900, "#FFFFFF", p);
-    this.drawKineticHero(ctx, d.topSong.artist, W / 2, 1165, 840, 38, 26, 600, "rgba(255,255,255,0.80)", p);
-
-    const hrs = (d.topSong.ms / 3600000).toFixed(1);
-    this.drawHighlightedSentence(
-      ctx,
-      [
-        { text: `${formatNumber(d.topSong.plays)} plays · ${hrs} hours. `, color: "#F59E0B", weight: 800 },
-        { text: `Officially your ${d.yearLabel} anthem.`, color: "rgba(255,255,255,0.76)", weight: 600 }
-      ],
-      W / 2, 1320, 32, p
-    );
-  }
-
-  // Scene 6 (41-48s): Top 5 Songs (Borderless Hairline Editorial Rows)
-  drawScene6Foreground(ctx, W, H, localT, d) {
-    this.drawKicker(ctx, "THE UNSKIPPABLES", W / 2, 235, "#F59E0B", localT / 0.7);
-    this.drawKineticHero(ctx, "Your Top 5 tracks — on repeat when nothing else would do.", W / 2, 325, 860, 34, 24, 700, "#FFFFFF", localT / 0.8);
-
-    const maxPlays = Math.max(1, d.topSongsList[0]?.plays || 1);
-    d.topSongsList.slice(0, 5).forEach((s, i) => {
-      this.drawHairlineRow(
-        ctx,
-        450 + i * 210,
-        s.title,
-        s.artist,
-        `${formatNumber(s.plays)} plays`,
-        (s.plays || 0) / maxPlays,
-        i === 0 ? "#F43F5E" : "#F59E0B",
-        localT - i * 0.16,
-        this.getCachedArt(s),
-        i + 1
-      );
-    });
-  }
-
-  // Scene 7 (48-55s): Top Artists
-  drawScene7Foreground(ctx, W, H, localT, d) {
-    this.drawKicker(ctx, "THE VOICE OF YOUR YEAR", W / 2, 260, "#F43F5E", localT / 0.7);
-
-    const beat = 1 + 0.02 * Math.sin(localT * 4.5);
-    const p1 = this.portraitCache.get(d.topArtist.name);
-    const rad = 190 * beat;
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(W / 2, 620, rad, 0, Math.PI * 2);
-    ctx.clip();
-    if (p1) {
-      try { ctx.drawImage(p1, W / 2 - rad, 620 - rad, rad * 2, rad * 2); } catch (_) { this.drawGradientFallback(ctx, W / 2 - rad, 620 - rad, rad * 2, rad * 2, d.topArtist.name); }
-    } else {
-      this.drawGradientFallback(ctx, W / 2 - rad, 620 - rad, rad * 2, rad * 2, d.topArtist.name);
-    }
-    ctx.restore();
-
-    this.drawKineticHero(ctx, d.topArtist.name, W / 2, 900, 880, 78, 48, 900, "#FFFFFF", localT / 0.8);
-    this.drawHighlightedSentence(
-      ctx,
-      [
-        { text: `${d.topArtist.hours} hours · ${d.topArtist.sharePercent}%`, color: "#F43F5E", weight: 800 },
-        { text: ` — led by ${(d.topArtist.topTracks?.[0]?.title || d.topSong.title).slice(0, 20)}`, color: "rgba(255,255,255,0.78)", weight: 600 }
-      ],
-      W / 2, 995, 30, localT / 0.9
-    );
-
-    const others = d.topArtistsList.slice(1, 5);
-    others.forEach((a, i) => {
-      const cx = 180 + i * 240;
-      const cy = 1260 + (i === 1 || i === 2 ? 40 : 0);
-      const pImg = this.portraitCache.get(a.name);
+      // 2. Incoming scene (masked portal / diagonal ribbon / whip-pan handoff!)
       ctx.save();
-      ctx.beginPath();
-      ctx.arc(cx, cy, 78, 0, Math.PI * 2);
-      ctx.clip();
-      if (pImg) {
-        try { ctx.drawImage(pImg, cx - 78, cy - 78, 156, 156); } catch (_) { this.drawGradientFallback(ctx, cx - 78, cy - 78, 156, 156, a.name); }
+      if (sc.transition === "whip") {
+        ctx.translate((1 - tp) * W, 0);
+        this.renderSceneByIndex(ctx, idx, W, H, t, localT, d, m);
+      } else if (sc.transition === "slideUp") {
+        ctx.translate(0, (1 - tp) * H);
+        this.renderSceneByIndex(ctx, idx, W, H, t, localT, d, m);
+      } else if (sc.transition === "iris") {
+        ctx.beginPath();
+        ctx.arc(W / 2, H / 2, Math.hypot(W, H) * 0.62 * tp, 0, Math.PI * 2);
+        ctx.clip();
+        this.renderSceneByIndex(ctx, idx, W, H, t, localT, d, m);
+      } else if (sc.transition === "zoom") {
+        ctx.globalAlpha = tp;
+        const zs = 0.78 + 0.22 * tp;
+        ctx.translate(W / 2, H / 2); ctx.scale(zs, zs); ctx.translate(-W / 2, -H / 2);
+        this.renderSceneByIndex(ctx, idx, W, H, t, localT, d, m);
       } else {
-        this.drawGradientFallback(ctx, cx - 78, cy - 78, 156, 156, a.name);
+        // Bold diagonal curtain wipe
+        const edgeX = -420 + tp * (W + 840);
+        ctx.beginPath();
+        ctx.moveTo(-100, -100);
+        ctx.lineTo(edgeX + 260, -100);
+        ctx.lineTo(edgeX - 260, H + 100);
+        ctx.lineTo(-100, H + 100);
+        ctx.closePath();
+        ctx.clip();
+        this.renderSceneByIndex(ctx, idx, W, H, t, localT, d, m);
       }
       ctx.restore();
+    } else {
+      this.renderSceneByIndex(ctx, idx, W, H, t, localT, d, m);
+    }
 
-      ctx.textAlign = "center";
-      ctx.fillStyle = "#FFFFFF";
-      ctx.font = `700 24px ${SYS_FONT}`;
-      ctx.fillText(`#${i + 2} ${a.name.slice(0, 13)}`, cx, cy + 114);
-      ctx.fillStyle = "rgba(255,255,255,0.65)";
-      ctx.font = `600 21px ${SYS_FONT}`;
-      ctx.fillText(`${a.hours}h`, cx, cy + 146);
+    this.drawGrain(ctx, W, H);
+    ctx.restore();
+  }
+
+  // SCENE 1: Bold Apple Crimson Poster — Rotating Squircles + Scallop Seal + Staggered Digit Pop
+  scene1Intro(ctx, W, H, t, localT, d, m) {
+    ctx.fillStyle = "#FA243C"; ctx.fillRect(0, 0, W, H);
+    this.drawArchitecturalShapes(ctx, W, H, t, "rgba(10,10,15,0.12)", "rgba(255,247,237,0.10)", "squircles");
+    this.drawArchitecturalShapes(ctx, W, H, t, "rgba(10,10,15,0.14)", "rgba(255,255,255,0.08)", "arches");
+
+    // Orbiting album thumbnails locked cleanly to outer halo with staggered scale-in
+    const thumbs = d.top12Songs || [];
+    for (let i = 0; i < Math.min(6, thumbs.length); i++) {
+      const ang = (i / 6) * Math.PI * 2 + t * 0.18;
+      const rx = 435, ry = 690;
+      const tx = W / 2 + Math.cos(ang) * rx;
+      const ty = H / 2 + Math.sin(ang) * ry;
+      const pop = this.easeOutBack((localT - 0.12 - i * 0.07) / 0.5);
+      if (pop > 0.01) {
+        ctx.save(); ctx.translate(tx, ty); ctx.rotate(Math.sin(t + i) * 0.10); ctx.scale(pop, pop);
+        this.drawArt(ctx, this.getArt(thumbs[i]), -58, -58, 116, 116, 22, 0.88, thumbs[i].title, "#FFF7ED");
+        ctx.restore();
+      }
+    }
+
+    const sealPop = this.easeOutBack(localT / 0.58);
+    this.drawScallopSeal(ctx, W / 2, H / 2 - 18, 355 * this.clamp01(sealPop) * this.beatPulse(t, 5.2), 34, 14, t * 0.22, "#09090B", "rgba(255,247,237,0.22)");
+
+    ctx.save();
+    this.resetPass(ctx);
+    const profileName = (typeof window !== "undefined" && window.__mustatsSettings?.profile?.name || "").trim();
+    const kickerText = profileName ? `${profileName.slice(0, 18).toUpperCase()}'S YEAR IN SOUND` : "YOUR YEAR IN SOUND";
+    this.setTracking(ctx, "6px");
+    this.drawMaskedText(ctx, kickerText, W / 2, H / 2 - 168, `800 24px ${SANS}`, "#FFE4E6", localT, 0.10, 0.42);
+    this.setTracking(ctx, "-4px");
+    this.drawMaskedText(ctx, "REPLAY", W / 2, H / 2 - 52, `700 132px ${DISPLAY}`, "#FFFFFF", localT, 0.22, 0.48);
+
+    const digits = String(d.yearLabel || "2026").split("");
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.font = `700 152px ${DISPLAY}`;
+    digits.forEach((ch, i) => {
+      const dp = this.easeOutBack((localT - 0.36 - i * 0.08) / 0.46);
+      if (dp <= 0.01) return;
+      const dx = W / 2 + (i - (digits.length - 1) / 2) * 92;
+      ctx.save(); ctx.translate(dx, H / 2 + 86); ctx.scale(dp, dp); ctx.globalAlpha = this.clamp01(dp);
+      ctx.fillStyle = "#FA243C"; ctx.fillText(ch, 0, 0);
+      ctx.restore();
+    });
+
+    this.setTracking(ctx, "0px");
+    this.drawMaskedText(ctx, `${formatNumber(m.totalPlays)} plays · Let's rewind.`, W / 2, H / 2 + 195, `600 27px ${SANS}`, "rgba(255,255,255,0.88)", localT, 0.72, 0.45);
+    ctx.restore();
+  }
+
+  // SCENE 2: Crisp Electric Lime & Obsidian Ink — Rolling Odometer + Left-to-Right Tracing Curve
+  scene2Plays(ctx, W, H, t, localT, d, m) {
+    ctx.fillStyle = "#D9F99D"; ctx.fillRect(0, 0, W, H);
+    this.drawArchitecturalShapes(ctx, W, H, t, "rgba(15,23,42,0.06)", "rgba(22,163,74,0.08)", "steps");
+
+    const p = this.easeOutExpo(localT / 1.15);
+    const pulse = this.beatPulse(t, 5);
+    ctx.save();
+    this.resetPass(ctx);
+    this.setTracking(ctx, "4px");
+    this.drawMaskedText(ctx, "YOU REALLY PRESSED PLAY", W / 2, 310, `800 24px ${SANS}`, "#166534", localT, 0.05, 0.42);
+    this.setTracking(ctx, "-5px");
+
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.save(); ctx.translate(W / 2, 465); ctx.scale(pulse, pulse);
+    ctx.fillStyle = "#09090B"; ctx.font = `700 176px ${DISPLAY}`;
+    ctx.fillText(formatNumber(Math.round(m.totalPlays * p)), 0, 0);
+    ctx.restore();
+    this.setTracking(ctx, "0px");
+    this.drawMaskedText(ctx, `${formatNumber(d.totalMinutes || Math.round(m.totalHours * 60))} mins · ${formatNumber(m.totalHours)} hrs · ${m.activeDaysPct}% of ${d.yearLabel}`, W / 2, 595, `700 29px ${SANS}`, "rgba(9,9,11,0.82)", localT, 0.32, 0.46);
+
+    const cardSlide = (1 - this.easeOutExpo((localT - 0.14) / 0.56)) * 110;
+    const cx = 72, cy = 720 + cardSlide, cw = W - 144, ch = 680;
+    ctx.fillStyle = "#09090B";
+    ctx.beginPath(); ctx.roundRect(cx, cy, cw, ch, 38); ctx.fill();
+
+    const mp = d.monthlyPlays;
+    const maxMp = Math.max(1, ...mp);
+    const gx0 = cx + 64, gx1 = cx + cw - 64, gyBase = cy + 540, gh = 340;
+    const pts = mp.map((v, i) => {
+      const mP = this.easeOutBack((localT - 0.28 - i * 0.06) / 0.52);
+      return { x: gx0 + (i / 11) * (gx1 - gx0), y: gyBase - (v / maxMp) * gh * this.clamp01(mP) };
+    });
+
+    ctx.fillStyle = "rgba(255,255,255,0.58)"; ctx.font = `700 22px ${SANS}`;
+    ctx.textAlign = "left";
+    ctx.fillText("YOUR YEAR IN MOTION", gx0, cy + 74);
+
+    ctx.strokeStyle = "rgba(255,255,255,0.07)"; ctx.lineWidth = 1.5;
+    for (let k = 0; k <= 3; k++) {
+      const gy = gyBase - (k / 3) * gh;
+      ctx.beginPath(); ctx.moveTo(gx0, gy); ctx.lineTo(gx1, gy); ctx.stroke();
+    }
+
+    const traceW = this.easeOutExpo((localT - 0.24) / 1.25) * (gx1 - gx0 + 40);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(gx0 - 10, cy, traceW, ch); ctx.clip();
+
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, gyBase); ctx.lineTo(pts[0].x, pts[0].y);
+    this.traceSmoothSpline(ctx, pts, false);
+    ctx.lineTo(pts[pts.length - 1].x, gyBase); ctx.closePath();
+    const fg = ctx.createLinearGradient(0, gyBase - gh, 0, gyBase);
+    fg.addColorStop(0, "rgba(190,242,100,0.45)"); fg.addColorStop(1, "rgba(190,242,100,0.02)");
+    ctx.fillStyle = fg; ctx.fill();
+
+    ctx.beginPath(); this.traceSmoothSpline(ctx, pts, true);
+    ctx.strokeStyle = "#BEF264"; ctx.lineWidth = 8; ctx.lineCap = "round"; ctx.stroke();
+    ctx.restore();
+
+    const pk = pts[d.peakMIdx];
+    const pkPop = this.easeOutBack((localT - 1.05) / 0.46);
+    if (pk && pkPop > 0.01) {
+      ctx.save(); ctx.globalAlpha = this.clamp01(pkPop);
+      ctx.setLineDash([6, 8]);
+      ctx.strokeStyle = "rgba(217,249,157,0.45)"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(pk.x, pk.y); ctx.lineTo(pk.x, gyBase); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath(); ctx.arc(pk.x, pk.y, 18 * pkPop, 0, Math.PI * 2); ctx.fillStyle = "#D9F99D"; ctx.fill();
+      ctx.beginPath(); ctx.arc(pk.x, pk.y, 8 * pkPop, 0, Math.PI * 2); ctx.fillStyle = "#09090B"; ctx.fill();
+      const badge = `${d.peakMonthShort.toUpperCase()} · ${formatNumber(d.peakMonthPlays)}`;
+      ctx.font = `800 22px ${DISPLAY}`;
+      const bw = ctx.measureText(badge).width + 36;
+      const bx = Math.max(gx0 + bw / 2, Math.min(gx1 - bw / 2, pk.x));
+      ctx.save(); ctx.translate(bx, pk.y - 52); ctx.scale(pkPop, pkPop);
+      ctx.fillStyle = "#D9F99D";
+      ctx.beginPath(); ctx.roundRect(-bw / 2, -22, bw, 44, 22); ctx.fill();
+      ctx.fillStyle = "#09090B"; ctx.textAlign = "center"; ctx.fillText(badge, 0, 0);
+      ctx.restore(); ctx.restore();
+    }
+
+    ctx.textAlign = "center";
+    d.monthInitials.forEach((lbl, i) => {
+      if (!pts[i]) return;
+      ctx.fillStyle = i === d.peakMIdx ? "#D9F99D" : "rgba(255,255,255,0.58)";
+      ctx.font = `700 22px ${SANS}`;
+      ctx.fillText(lbl, pts[i].x, gyBase + 46);
+    });
+    ctx.restore();
+  }
+
+  // SCENE 3: Bold Vermilion Poster — Plump Scallop Seal + Marquee Kinetic Type + Open Loop Spotlight
+  scene3PeakDay(ctx, W, H, t, localT, d, m) {
+    ctx.fillStyle = "#FF4D29"; ctx.fillRect(0, 0, W, H);
+    const bd = d.biggestDay;
+    const marDate = String(bd?.formatted || m.marathonDay?.date || d.peakMonthName).toUpperCase();
+
+    ctx.save();
+    ctx.font = `800 154px ${DISPLAY}`;
+    ctx.fillStyle = "rgba(9,9,11,0.10)";
+    for (let i = 0; i < 9; i++) {
+      const off = (i % 2 === 0 ? 1 : -1) * ((t * 68) % 400);
+      ctx.fillText(`${marDate} · ${marDate} · ${marDate}`, -300 + off, 180 + i * 210);
+    }
+    ctx.restore();
+
+    const p = this.easeOutBack((localT - 0.08) / 0.58);
+    const mins = bd?.mins || Math.round(Number(m.marathonDay?.hours || 6.5) * 60);
+    const hrs = bd?.hours || Number(m.marathonDay?.hours || 6.5);
+    const loopRec = m.loopRecord || { count: 0, date: marDate, song: d.topSong?.title || "your anthem" };
+    this.drawPosterHeader(ctx, "BIGGEST LISTENING DAY", marDate, "You couldn't stop hitting replay", localT, "#FFFFFF", "#FEF3C7", 245);
+
+    const cx = W / 2, cy = 830;
+    const sScale = this.clamp01(p);
+    this.drawScallopSeal(ctx, cx, cy, 268 * sScale * this.beatPulse(t, 5.5), 36, 12, t * 0.32, "#09090B", "#FEF3C7");
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(0.6 + 0.4 * p, 0.6 + 0.4 * p);
+    ctx.globalAlpha = this.clamp01(p * 1.4);
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillStyle = "#FEF3C7"; ctx.font = `700 128px ${DISPLAY}`;
+    ctx.fillText(formatNumber(Math.round(mins * this.easeOutExpo(localT / 0.85))), 0, -28);
+    ctx.fillStyle = "#FFFFFF"; ctx.font = `800 28px ${SANS}`;
+    ctx.fillText(`MINUTES · ${hrs.toFixed(1)} HRS`, 0, 56);
+    if (bd?.plays) {
+      ctx.fillStyle = "#FF8A65"; ctx.font = `700 22px ${DISPLAY}`;
+      ctx.fillText(`${formatNumber(bd.plays)} PLAYS THAT DAY`, 0, 96);
+    }
+    ctx.restore();
+
+    // Open cream spotlight strip sliding up (harmonized with Vermilion + Obsidian)
+    const cardP = this.easeOutExpo((localT - 0.48) / 0.55);
+    const cardY = 1275 + (1 - cardP) * 120;
+    ctx.save();
+    ctx.globalAlpha = this.clamp01(cardP);
+    ctx.fillStyle = "#09090B";
+    ctx.beginPath(); ctx.roundRect(84, cardY, W - 168, 176, 36); ctx.fill();
+
+    const loopTrack = d.top5Songs.find(s => s.title === loopRec.song) || d.topSong;
+    this.drawArt(ctx, this.getArt(loopTrack), 112, cardY + 28, 120, 120, 22, cardP, loopTrack?.title || "M", "#FEF3C7");
+    ctx.textAlign = "left"; ctx.textBaseline = "middle";
+    ctx.fillStyle = "#FF8A65"; ctx.font = `800 20px ${SANS}`;
+    this.setTracking(ctx, "3px");
+    ctx.fillText("BIGGEST SINGLE-DAY LOOP", 260, cardY + 62);
+    this.setTracking(ctx, "0px");
+    ctx.fillStyle = "#FEF3C7"; ctx.font = `700 32px ${DISPLAY}`;
+    ctx.fillText(this.truncateText(ctx, `${formatNumber(loopRec.count || 0)}× · ${loopRec.song || d.topSong.title}`, W - 372), 260, cardY + 112);
+    ctx.restore();
+  }
+
+  // SCENE 4: Royal Deep Cobalt — Monochromatic Cobalt/Sky Discs + Architectural Arches + Open Bars
+  scene4Genres(ctx, W, H, t, localT, d) {
+    ctx.fillStyle = "#172554"; ctx.fillRect(0, 0, W, H);
+    this.drawArchitecturalShapes(ctx, W, H, t, "rgba(56,189,248,0.08)", "rgba(255,255,255,0.05)", "arches");
+
+    const genres = d.top5Genres.length ? d.top5Genres : [{ name: "Pop", percent: 100 }];
+    this.drawPosterHeader(ctx, "YOUR SOUND WORLD", genres[0]?.name || "Your Vibe", `${genres[0]?.percent || 100}% of everything you played`, localT, "#FFFFFF", "#7DD3FC", 225);
+
+    const cobaltScale = [
+      { cx: 400, cy: 735, r: 192, col: "#38BDF8", fg: "#09090B" },
+      { cx: 720, cy: 665, r: 146, col: "#DBEAFE", fg: "#09090B" },
+      { cx: 705, cy: 955, r: 112, col: "#2563EB", fg: "#FFFFFF" },
+      { cx: 345, cy: 995, r: 88, col: "#1D4ED8", fg: "#FFFFFF" },
+      { cx: 525, cy: 1065, r: 70, col: "#0EA5E9", fg: "#09090B" }
+    ];
+    genres.slice(0, 5).forEach((gen, i) => {
+      const s = cobaltScale[i];
+      const p = this.easeOutBack((localT - 0.12 - i * 0.11) / 0.52);
+      if (p <= 0.01) return;
+      const bx = s.cx + Math.sin(t * 1.4 + i * 1.7) * 14;
+      const by = s.cy + Math.cos(t * 1.1 + i * 1.3) * 14;
+      const r = Math.max(2, s.r * p * this.beatPulse(t + i * 0.4, 4.8));
+      ctx.save();
+      ctx.globalAlpha = this.clamp01(p * 1.4);
+      ctx.beginPath(); ctx.arc(bx, by, r, 0, Math.PI * 2);
+      ctx.fillStyle = s.col; ctx.fill();
+      ctx.strokeStyle = "#172554"; ctx.lineWidth = 6; ctx.stroke();
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillStyle = s.fg; ctx.font = `700 ${Math.round(r * 0.36)}px ${DISPLAY}`;
+      ctx.fillText(`${gen.percent}%`, bx, by - (r > 95 ? 12 : 0));
+      if (r > 95) {
+        ctx.font = `700 18px ${SANS}`;
+        ctx.fillText(this.truncateText(ctx, gen.name, r * 1.55), bx, by + 26);
+      }
+      ctx.restore();
+    });
+
+    const barTones = ["#38BDF8", "#7DD3FC", "#BAE6FD", "#60A5FA"];
+    genres.slice(0, 4).forEach((gen, i) => {
+      this.drawBoldRow(ctx, 1190 + i * 124, null, undefined, gen.name, null, `${gen.percent}%`, (gen.percent || 0) / 100, barTones[i], "#FFFFFF", (localT - 0.35 - i * 0.11) / 0.52);
     });
   }
 
-  // Scene 8 (55-62s): Secret Habits (Borderless Hairline Split)
-  drawScene8Foreground(ctx, W, H, localT, d) {
-    const pk = formatHour12(d.hourly.peakHour);
-    const ah = d.surprises?.afterHours;
-    this.drawKicker(ctx, "WHEN THE WORLD WENT QUIET", W / 2, 235, "#2DD4BF", localT / 0.7);
-    this.drawKineticHero(
-      ctx,
-      `${pk} was your peak hour — and ${ah?.title || d.topRitual.title} owned your late nights.`,
-      W / 2, 330, 860, 34, 24, 700, "#FFFFFF", localT / 0.85
-    );
+  // SCENE 5: Editorial Warm Canary — Tilted 3D Flipping Chapter Sleeves
+  scene5Chapters(ctx, W, H, t, localT, d) {
+    ctx.fillStyle = "#FDE047"; ctx.fillRect(0, 0, W, H);
+    this.drawArchitecturalShapes(ctx, W, H, t, "rgba(9,9,11,0.055)", "rgba(255,255,255,0.22)", "pills");
 
-    ctx.textAlign = "center";
-    ctx.fillStyle = "#FFFFFF";
-    ctx.font = `900 84px ${SYS_FONT}`;
-    ctx.fillText(pk, W / 2, 560);
-    ctx.fillStyle = "#2DD4BF";
-    ctx.font = `700 32px ${SYS_FONT}`;
-    ctx.fillText(d.hourly.chronotype || "Night Owl", W / 2, 625);
+    this.drawPosterHeader(ctx, "FOUR CHAPTERS", `${d.peakMonthName} hit hardest`, `${formatNumber(d.peakMonthPlays)} plays in one month`, localT, "#09090B", "#09090B", 220);
 
-    if (ah) {
-      this.drawHairlineRow(
-        ctx, 1020,
-        ah.title,
-        `After-Hours · ${formatNumber(ah.latePlays)} late-night plays`,
-        "11 PM–4 AM",
-        0.85,
-        "#818CF8",
-        localT - 0.15,
-        this.getCachedArt(ah)
-      );
+    const eras = (d.surprises?.eras || []).slice(0, 4);
+    if (!eras.length) {
+      ctx.textAlign = "center"; ctx.fillStyle = "#09090B"; ctx.font = `700 32px ${SANS}`;
+      ctx.fillText("More listening unlocks your 4 chapters", W / 2, 920);
+      return;
+    }
+    const sz = 290;
+    eras.forEach((era, i) => {
+      const col = i % 2, row = Math.floor(i / 2);
+      const cx = 305 + col * 470, cy = 695 + row * 485;
+      const delay = 0.16 + i * 0.15;
+      const pop = this.easeOutBack((localT - delay) / 0.55);
+      if (pop <= 0.01) return;
+      const flipX = 0.25 + 0.75 * this.easeOutExpo((localT - delay) / 0.45);
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate((i % 2 === 0 ? -0.025 : 0.025) + Math.sin(t * 1.6 + i) * 0.012);
+      ctx.scale(flipX * (0.88 + 0.12 * pop), 0.88 + 0.12 * pop);
+      ctx.globalAlpha = this.clamp01(pop);
+      this.drawArt(ctx, this.getArt(era.topSong), -sz / 2, -sz / 2, sz, sz, 28, 1, era.topArtist || "M", "#09090B");
+      ctx.fillStyle = "#09090B";
+      ctx.beginPath(); ctx.roundRect(-sz / 2 + 14, -sz / 2 + 14, 134, 38, 19); ctx.fill();
+      ctx.fillStyle = "#FDE047"; ctx.font = `800 18px ${DISPLAY}`;
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(String(era.monthsLabel || `Q${i + 1}`).toUpperCase(), -sz / 2 + 81, -sz / 2 + 33);
+      ctx.fillStyle = "#09090B"; ctx.font = `800 26px ${SANS}`;
+      ctx.fillText(this.truncateText(ctx, era.topSong?.title || era.topArtist || "—", 360), 0, sz / 2 + 38);
+      ctx.fillStyle = "rgba(9,9,11,0.72)"; ctx.font = `700 22px ${DISPLAY}`;
+      ctx.fillText(`${formatNumber(era.plays || 0)} plays`, 0, sz / 2 + 72);
+      ctx.restore();
+    });
+  }
+
+  // SCENE 6: Deep Teal Slate & Seafoam Mint — Cohesive Monochrome Country Map + Sonar Pulses
+  scene6Global(ctx, W, H, t, localT, d) {
+    ctx.fillStyle = "#071E22"; ctx.fillRect(0, 0, W, H);
+    this.drawArchitecturalShapes(ctx, W, H, t, "rgba(45,212,191,0.06)", "rgba(255,255,255,0.03)", "arches");
+
+    const countries = d.topCountries;
+    const mintShades = ["#5EEAD4", "#2DD4BF", "#14B8A6", "#0D9488", "#99F6E4", "#CCFBF1"];
+    const isoLookup = { India: "356", "United States": "840", Japan: "392", "South Korea": "410", "United Kingdom": "826", Canada: "124", Germany: "276" };
+    const centroidMap = new Map();
+    if (this._worldAtlasGeo && typeof d3 !== "undefined") {
+      const projection = d3.geoNaturalEarth1().fitExtent([[36, 440], [W - 36, 1020]], this._worldAtlasGeo);
+      const geoPath = d3.geoPath(projection, ctx);
+      const isoToC = new Map();
+      countries.forEach((c, i) => { if (isoLookup[c.country]) isoToC.set(isoLookup[c.country], { ...c, cCol: mintShades[i % mintShades.length] }); });
+      this._worldAtlasGeo.features.forEach(feat => {
+        const hit = isoToC.get(String(feat.id).padStart(3, "0"));
+        ctx.beginPath(); geoPath(feat);
+        if (hit) {
+          ctx.fillStyle = hit.cCol; ctx.fill();
+          ctx.strokeStyle = "#F0FDFA"; ctx.lineWidth = 1.6; ctx.stroke();
+          const cent = geoPath.centroid(feat);
+          if (cent && !isNaN(cent[0])) centroidMap.set(hit.country, { x: cent[0], y: cent[1], col: hit.cCol });
+        } else {
+          ctx.fillStyle = "rgba(255,255,255,0.10)"; ctx.fill(); ctx.strokeStyle = "rgba(255,255,255,0.16)"; ctx.lineWidth = 0.8; ctx.stroke();
+        }
+      });
+    }
+    countries.forEach((c, i) => {
+      const pt = centroidMap.get(c.country);
+      if (!pt) return;
+      for (let r = 0; r < 3; r++) {
+        const prog = ((t * 0.55 + r * 0.33 + i * 0.14) % 1);
+        ctx.beginPath(); ctx.arc(pt.x, pt.y, 14 + prog * 72, 0, Math.PI * 2);
+        ctx.strokeStyle = this.hexToRgba(pt.col, (1 - prog) * 0.65); ctx.lineWidth = 2.5; ctx.stroke();
+      }
+    });
+    this.drawPosterHeader(ctx, "YOUR SOUND PASSPORT", pluralize(countries.length || 1, "country", "countries"), `Led by ${countries[0]?.country || "Global"} (${countries[0]?.percent || 100}%)`, localT, "#FFFFFF", "#5EEAD4", 225);
+    countries.slice(0, 4).forEach((c, i) => {
+      this.drawBoldRow(ctx, 1085 + i * 130, null, undefined, c.country, pluralize(c.artistCount || 0, "artist"), `${c.percent}%`, (c.percent || 0) / 100, mintShades[i % mintShades.length], "#FFFFFF", (localT - 0.12 - i * 0.09) / 0.52);
+    });
+  }
+
+  // SCENE 7: Deep Obsidian Slate & Soft Lavender — Domino Equalizer Bars + Staggered Stat Trio
+  scene7Pulse(ctx, W, H, t, localT, d, m) {
+    ctx.fillStyle = "#18122B"; ctx.fillRect(0, 0, W, H);
+    this.drawArchitecturalShapes(ctx, W, H, t, "rgba(167,139,250,0.08)", "rgba(255,255,255,0.04)", "squircles");
+    this.drawPosterHeader(ctx, "YOUR WEEKLY PULSE", `${d.peakWeekdayName}s hit hardest`, `${formatNumber(d.avgPlaysPerDay)} plays on an average day`, localT, "#FFFFFF", "#C4B5FD", 230);
+
+    const wp = d.weekdayPlays;
+    const maxW = Math.max(1, ...wp);
+    const baseY = 1090, chartH = 420, barW = 92, gap = 24;
+    const startX = (W - (7 * barW + 6 * gap)) / 2;
+    wp.forEach((v, i) => {
+      const p = this.easeOutBack((localT - 0.10 - i * 0.08) / 0.50);
+      const countP = this.easeOutExpo((localT - 0.10 - i * 0.08) / 0.68);
+      const wave = 1 + 0.03 * Math.sin(t * 4.5 + i * 0.7);
+      const rawH = v > 0 ? Math.max(54, (v / maxW) * chartH) : 36;
+      const bh = rawH * this.clamp01(p) * wave;
+      const bx = startX + i * (barW + gap);
+      const isPeak = i === d.peakWIdx && v > 0;
+      ctx.fillStyle = isPeak ? "#C4B5FD" : "rgba(255,255,255,0.14)";
+      ctx.beginPath(); ctx.roundRect(bx, baseY - bh, barW, bh, 24); ctx.fill();
+      if (v > 0 && countP > 0.05) {
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillStyle = isPeak ? "#EDE9FE" : "rgba(255,255,255,0.86)";
+        ctx.font = `800 21px ${DISPLAY}`;
+        ctx.fillText(formatNumber(Math.round(v * countP)), bx + barW / 2, baseY - bh - 24);
+      }
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillStyle = isPeak ? "#C4B5FD" : "rgba(255,255,255,0.78)";
+      ctx.font = `800 24px ${SANS}`;
+      ctx.fillText(WEEKDAYS[i], bx + barW / 2, baseY + 46);
+    });
+
+    const stats = [
+      { label: "FINISH RATE", val: d.finishRate, fmt: v => `${v.toFixed(0)}%`, col: "#FFFFFF", dly: 0.25 },
+      { label: "AVG / DAY", val: d.avgPlaysPerDay, fmt: v => formatNumber(Math.round(v)), col: "#C4B5FD", dly: 0.38 },
+      { label: "STREAK", val: m.longestStreak?.days || 0, fmt: v => `${Math.round(v)}d`, col: "#A78BFA", dly: 0.50 }
+    ];
+    stats.forEach((st, i) => {
+      const sp = this.easeOutExpo((localT - st.dly) / 0.75);
+      const pop = this.easeOutBack((localT - st.dly) / 0.5);
+      const sx = 210 + i * 330;
+      ctx.save(); ctx.translate(sx, 1300); ctx.scale(Math.max(0.7, pop), Math.max(0.7, pop));
+      ctx.globalAlpha = this.clamp01(pop * 1.3);
+      ctx.textAlign = "center";
+      ctx.fillStyle = st.col; ctx.font = `700 68px ${DISPLAY}`;
+      ctx.fillText(st.fmt(st.val * sp), 0, 0);
+      ctx.fillStyle = "rgba(255,255,255,0.72)"; ctx.font = `800 20px ${SANS}`;
+      this.setTracking(ctx, "3px");
+      ctx.fillText(st.label, 0, 62);
+      this.setTracking(ctx, "0px");
+      ctx.restore();
+    });
+  }
+
+  // SCENE 8: Harmonized Album Climax — Mystery "?" Flip -> Sleeve & Grooved Vinyl + Scallop Seal
+  scene8Anthem(ctx, W, H, t, localT, d) {
+    const [c1, c2, c3] = this.anthemPalette;
+    const g = ctx.createRadialGradient(W / 2, 700, 60, W / 2, H / 2, H * 0.78);
+    g.addColorStop(0, c2); g.addColorStop(0.58, c1); g.addColorStop(1, "#09090B");
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+
+    const cx = W / 2, cy = 700;
+    this.drawScallopSeal(ctx, cx, cy, 330 * this.beatPulse(t, 6.2), 38, 16, t * 0.25, this.hexToRgba(c3, 0.24));
+
+    const flipP = this.clamp01((localT - 0.95) / 0.6);
+    const scaleX = Math.abs(Math.cos(flipP * Math.PI));
+    const showArt = flipP >= 0.5;
+    const vinylSlide = showArt ? this.easeOutBack((localT - 1.25) / 0.62) : 0;
+    const img = this.getArt(d.topSong);
+
+    if (vinylSlide > 0.01) {
+      ctx.save(); ctx.translate(cx + 155 * vinylSlide, cy); ctx.rotate(t * 1.45);
+      ctx.beginPath(); ctx.arc(0, 0, 225, 0, Math.PI * 2); ctx.fillStyle = "#09090B"; ctx.fill();
+      [198, 172, 146, 120].forEach(gr => {
+        ctx.beginPath(); ctx.arc(0, 0, gr, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(255,255,255,0.11)"; ctx.lineWidth = 2; ctx.stroke();
+      });
+      this.drawArt(ctx, img, -78, -78, 156, 156, 78, 1, d.topSong.title, "#FFFFFF");
+      ctx.restore();
     }
 
-    const sp = d.surprises?.singleDaySpiral;
-    if (sp) {
-      this.drawHairlineRow(
-        ctx, 1240,
-        sp.songTitle,
-        `Single-Day Spiral · ${sp.formattedDate}`,
-        `${sp.plays} plays`,
-        1.0,
-        "#F43F5E",
-        localT - 0.30,
-        this.getCachedArt(sp)
-      );
+    ctx.save();
+    ctx.translate(cx - 15 * vinylSlide, cy);
+    ctx.rotate(showArt ? 0 : Math.sin(t * 3) * 0.035);
+    ctx.scale(Math.max(0.02, scaleX), 1);
+    if (!showArt) {
+      ctx.fillStyle = "rgba(9,9,11,0.88)";
+      ctx.beginPath(); ctx.roundRect(-250, -250, 500, 500, 42); ctx.fill();
+      ctx.strokeStyle = "#FFFFFF"; ctx.lineWidth = 4; ctx.stroke();
+      ctx.fillStyle = "#FFFFFF"; ctx.font = `800 210px ${DISPLAY}`;
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText("?", 0, 10);
+    } else {
+      this.drawArt(ctx, img, -250, -250, 500, 500, 32, 1, d.topSong.title, "#FFFFFF");
+    }
+    ctx.restore();
+
+    if (!showArt) {
+      this.drawPosterHeader(ctx, "YOUR #1 ANTHEM", "One song ruled your year…", "Wait for it…", localT, "#FFFFFF", "rgba(255,255,255,0.75)", 1110);
+    } else {
+      this.drawPosterHeader(ctx, "YOUR #1 ANTHEM", d.topSong.title, `${d.topSong.artist} · ${formatNumber(d.topSong.plays)} plays`, localT - 1.25, "#FFFFFF", "#FFE4E6", 1110);
     }
   }
 
-  // Scene 9 (62-70s): Borderless Editorial Finale Poster
-  drawScene9Foreground(ctx, W, H, localT, d) {
-    const pers = d.surprises?.personality || { archetypeTitle: "The Midnight Purist", completionRate: 99.4 };
-    this.drawKicker(ctx, `YOUR ${d.yearLabel}, FRAMED.`, W / 2, 250, "#F59E0B", 1);
-
-    this.drawArtOrFallback(ctx, this.getCachedArt(d.topSong), W / 2 - 155, 305, 310, 310, 32, 1, d.topSong.title);
-
-    this.drawKineticHero(ctx, `${formatNumber(d.totalHoursNum)} Hours`, W / 2, 695, 880, 92, 60, 900, "#FFFFFF", 1);
-    this.drawHighlightedSentence(
-      ctx,
-      [
-        { text: `${pers.archetypeTitle} · `, color: "#FBBF24", weight: 800 },
-        { text: `${pers.completionRate}% Completion`, color: "rgba(255,255,255,0.8)", weight: 600 }
-      ],
-      W / 2, 775, 30, 1
-    );
-
-    // Hairline divider
-    const div = ctx.createLinearGradient(110, 0, W - 110, 0);
-    div.addColorStop(0, "rgba(255,255,255,0.02)");
-    div.addColorStop(0.5, "rgba(255,255,255,0.22)");
-    div.addColorStop(1, "rgba(255,255,255,0.02)");
-    ctx.fillStyle = div;
-    ctx.fillRect(110, 835, W - 220, 1.5);
-
-    ctx.textAlign = "left";
-    ctx.fillStyle = "#F43F5E";
-    ctx.font = `800 22px ${SYS_FONT}`;
-    ctx.fillText("TOP ARTISTS", 126, 890);
-    ctx.fillText("TOP SONGS", 560, 890);
-    ctx.fillStyle = "#FFFFFF";
-    ctx.font = `600 28px ${SYS_FONT}`;
-    d.topArtistsList.slice(0, 5).forEach((a, i) => ctx.fillText(`${i + 1}. ${a.name.slice(0, 16)}`, 126, 948 + i * 62));
-    d.topSongsList.slice(0, 5).forEach((s, i) => ctx.fillText(`${i + 1}. ${s.title.slice(0, 16)}`, 560, 948 + i * 62));
-
-    const topCountry = d.surprises?.passport?.topCountries?.[0]?.country || "Global";
-    ctx.textAlign = "center";
-    ctx.fillStyle = "rgba(255,255,255,0.65)";
-    ctx.font = `600 25px ${SYS_FONT}`;
-    ctx.fillText(`${d.topGenreName} · ${topCountry} · Peak ${formatHour12(d.hourly.peakHour)}`, W / 2, 1345);
+  // SCENE 9: Signature Rose-Crimson Solid Poster — Top 5 Songs (Open Editorial Rows)
+  scene9Top5Songs(ctx, W, H, t, localT, d) {
+    ctx.fillStyle = "#E11D48"; ctx.fillRect(0, 0, W, H);
+    ctx.save(); ctx.translate(W / 2, H / 2); ctx.rotate(-0.14);
+    ctx.font = `800 140px ${DISPLAY}`; ctx.fillStyle = "rgba(9,9,11,0.09)";
+    for (let r = -3; r <= 3; r++) {
+      const dir = r % 2 === 0 ? 1 : -1;
+      ctx.fillText(`TOP 5 · ${d.yearLabel} · `.repeat(5), -1400 + dir * ((t * 78) % 600), r * 220);
+    }
+    ctx.restore();
+    this.drawPosterHeader(ctx, "ON HEAVY ROTATION", "Top 5 Songs", "These five never left your queue", localT, "#FFFFFF", "#FFE4E6", 220);
+    const maxP = Math.max(1, d.top5Songs[0]?.plays || 1);
+    d.top5Songs.forEach((s, i) => {
+      this.drawBoldRow(ctx, 470 + i * 185, i + 1, this.getArt(s), s.title, s.artist, `${formatNumber(s.plays)} plays`, (s.plays || 1) / maxP, "#FFFFFF", "#FFFFFF", (localT - 0.10 - i * 0.11) / 0.48, "#FFE4E6");
+    });
   }
 
-  // =========================================================================
-  // FULL-HD EXPORT (VIDEO / PNG / SHARE) & CLEANUP
-  // =========================================================================
+  // SCENE 10: Midnight Navy + Electric Ice (Cohesive Single Palette, Sculptural Squircle + EQ Emblem, Open Rows!)
+  scene10Top5Artists(ctx, W, H, t, localT, d) {
+    // Deep cohesive Midnight Navy solid + soft radial spotlight (ZERO muddy purple-pink!)
+    ctx.fillStyle = "#0B1120"; ctx.fillRect(0, 0, W, H);
+    const spot = ctx.createRadialGradient(W / 2, 750, 40, W / 2, 750, 760);
+    spot.addColorStop(0, "rgba(56, 189, 248, 0.16)");
+    spot.addColorStop(0.55, "rgba(30, 58, 138, 0.14)");
+    spot.addColorStop(1, "rgba(11, 17, 32, 0)");
+    ctx.fillStyle = spot; ctx.fillRect(0, 0, W, H);
 
-  renderFullResSnapshot(time) {
+    this.drawArchitecturalShapes(ctx, W, H, t, "rgba(56,189,248,0.06)", "rgba(255,255,255,0.03)", "arches");
+
+    const cx = W / 2, cy = 765;
+
+    if (localT < 1.1 && d.top5Artists.length > 1) {
+      const idx = localT < 0.55 ? Math.min(2, d.top5Artists.length - 1) : 1;
+      const cand = d.top5Artists[idx] || d.top5Artists[0];
+      const stepT = localT % 0.55;
+      const cp = this.easeOutBack(stepT / 0.34);
+      this.drawSculpturalEmblem(ctx, cx, cy, 152, t, stepT + 0.25, "#38BDF8", "#BAE6FD");
+      ctx.save(); ctx.translate(cx, cy); ctx.scale(0.78 + 0.22 * cp, 0.78 + 0.22 * cp);
+      this.drawArt(ctx, this.portraitCache.get(cand.name), -145, -145, 290, 290, 145, 1, cand.name, "#7DD3FC");
+      ctx.textAlign = "center"; ctx.fillStyle = "#7DD3FC"; ctx.font = `800 30px ${DISPLAY}`;
+      ctx.fillText(`#${idx + 1} ${this.truncateText(ctx, cand.name, 560)}`, 0, 222);
+      ctx.restore();
+      this.drawPosterHeader(ctx, "COUNTING DOWN", "Who ruled your year?", "Almost at #1…", localT, "#FFFFFF", "#7DD3FC", 225);
+    } else {
+      const revealT = Math.max(0, localT - 1.1);
+      const topA = d.top5Artists[0] || { name: "Top Artist", plays: 0, sharePercent: 0 };
+      const pop = this.easeOutBack(revealT / 0.52);
+
+      // Sculptural rotating squircle + audio spectrum halo (NO bare skinny circle lines!)
+      this.drawSculpturalEmblem(ctx, cx, cy, 178, t, revealT, "#38BDF8", "#FFFFFF");
+
+      ctx.save(); ctx.translate(cx, cy); ctx.scale(Math.max(0.05, pop), Math.max(0.05, pop));
+      this.drawArt(ctx, this.portraitCache.get(topA.name), -168, -168, 336, 336, 168, 1, topA.name, "#FFFFFF");
+      ctx.restore();
+      this.drawPosterHeader(ctx, "YOUR #1 ARTIST", topA.name, `${formatNumber(topA.plays)} plays · ${topA.sharePercent || 0}% of your year`, revealT, "#FFFFFF", "#38BDF8", 225);
+
+      // Open editorial rows for #2-#5 (ZERO heavy dark boxes, 100% legible, cohesive Ice-Sky ramp!)
+      const maxOther = Math.max(1, d.top5Artists[1]?.plays || 1);
+      d.top5Artists.slice(1, 5).forEach((a, i) => {
+        const rowT = (revealT - 0.14 - i * 0.08) / 0.45;
+        this.drawBoldRow(
+          ctx,
+          1135 + i * 138,
+          `#${i + 2}`,
+          this.portraitCache.get(a.name),
+          a.name,
+          null,
+          `${formatNumber(a.plays)} plays`,
+          (a.plays || 1) / maxOther,
+          "#38BDF8",
+          "#FFFFFF",
+          rowT,
+          "#7DD3FC"
+        );
+      });
+    }
+  }
+
+  // SCENE 11: Deep Midnight Indigo — Rotating Octagon Halo + Smooth Harmonic Ribbons
+  scene11AfterHours(ctx, W, H, t, localT, d) {
+    ctx.fillStyle = "#06091A"; ctx.fillRect(0, 0, W, H);
+    this.drawWaveRibbons(ctx, W, H, t * 0.55, ["rgba(129,140,248,0.16)", "rgba(99,102,241,0.12)"], 120, 0.9, -0.18);
+
+    ctx.save();
+    for (let i = 0; i < 42; i++) {
+      const rx = ((Math.sin(i * 12.9898) * 43758.5453) % 1 + 1) % 1;
+      const ry = ((Math.sin(i * 78.233 + 1.7) * 24634.6345) % 1 + 1) % 1;
+      const sx = 40 + rx * (W - 80);
+      const sy = 140 + ry * (H - 360);
+      ctx.globalAlpha = 0.25 + 0.55 * Math.abs(Math.sin(t * 1.9 + i * 0.9));
+      ctx.fillStyle = i % 3 === 0 ? "#A5B4FC" : "#FFFFFF";
+      ctx.beginPath(); ctx.arc(sx, sy, 1.5 + (i % 3) * 1.2, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+
+    const tr = d.afterHoursTrack || d.topSong;
+    this.drawPosterHeader(ctx, "11 PM – 4 AM CONFESSION", "After-Hours Anthem", d.afterHoursIsReal ? "Your late-night replay companion" : "When the world went quiet", localT, "#FFFFFF", "#A5B4FC", 240);
+
+    const cx = W / 2, cy = 790;
+    this.drawSculpturalEmblem(ctx, cx, cy, 240, t, localT, "#818CF8", "#E0E7FF");
+
+    const pop = this.easeOutBack(localT / 0.58);
+    ctx.save(); ctx.translate(cx, cy); ctx.scale(Math.max(0.05, pop), Math.max(0.05, pop));
+    this.drawArt(ctx, this.getArt(tr), -220, -220, 440, 440, 38, 1, tr.title, "#A5B4FC");
+    ctx.restore();
+
+    const sSz = this.fitText(ctx, tr.title, 860, 56, 30, DISPLAY, 700);
+    this.drawMaskedText(ctx, tr.title, cx, 1135, `800 ${sSz}px ${DISPLAY}`, "#FFFFFF", localT, 0.18, 0.45);
+    this.drawMaskedText(ctx, `${tr.artist || ""}${tr.plays ? ` · ${formatNumber(tr.plays)} plays` : ""}`, cx, 1200, `700 28px ${SANS}`, "#A5B4FC", localT, 0.28, 0.45);
+
+    [
+      { col: "#818CF8", freq: 0.014, spd: 3.4, amp: 44, lw: 6 },
+      { col: "#C7D2FE", freq: 0.018, spd: -2.6, amp: 30, lw: 3.5 }
+    ].forEach(w => {
+      ctx.beginPath();
+      for (let x = 110; x <= W - 110; x += 12) {
+        const env = Math.sin(((x - 110) / (W - 220)) * Math.PI);
+        const y = 1380 + Math.sin(x * w.freq + t * w.spd) * w.amp * env;
+        if (x === 110) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = w.col; ctx.lineWidth = w.lw; ctx.lineCap = "round"; ctx.stroke();
+    });
+  }
+
+  // SCENE 12: Rich Forest Emerald + Crisp Mint (Unified Single Color Family!)
+  scene12Discoveries(ctx, W, H, t, localT, d) {
+    ctx.fillStyle = "#064E3B"; ctx.fillRect(0, 0, W, H);
+    this.drawArchitecturalShapes(ctx, W, H, t, "rgba(52,211,153,0.08)", "rgba(255,255,255,0.04)", "pills");
+
+    const p = this.easeOutExpo(localT / 0.95);
+    const discCount = d.newDiscoveriesCount || d.uniqueSongs || 0;
+    this.drawPosterHeader(ctx, "EXPLORER VS LOYALIST", `${formatNumber(Math.round(discCount * p))} New Discoveries`, `${d.newPlayPct}% of plays were new finds · ${d.returningPlayPct}% returning`, localT, "#FFFFFF", "#A7F3D0", 230);
+
+    const bx = 88, by = 485, bw = W - 176, bh = 30;
+    const nw = Math.max(24, (bw * (d.newPlayPct / 100)) * p);
+    ctx.save();
+    ctx.fillStyle = "rgba(0,0,0,0.28)";
+    ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 15); ctx.fill();
+    ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 15); ctx.clip();
+    ctx.fillStyle = "#FFFFFF"; ctx.fillRect(bx, by, nw, bh);
+    ctx.fillStyle = "#34D399"; ctx.fillRect(bx + nw + 4, by, Math.max(0, bw - nw - 4) * p, bh);
+    ctx.restore();
+
+    ctx.textAlign = "left"; ctx.fillStyle = "#FFFFFF"; ctx.font = `800 24px ${SANS}`;
+    ctx.fillText(`NEW FINDS · ${d.newPlayPct}%`, bx, 550);
+    ctx.textAlign = "right"; ctx.fillStyle = "#6EE7B7";
+    ctx.fillText(`CLASSICS · ${d.returningPlayPct}%`, W - bx, 550);
+
+    const counters = [
+      { label: "SONGS", val: d.uniqueSongs, col: "#FFFFFF", dly: 0.12 },
+      { label: "ARTISTS", val: d.uniqueArtists, col: "#A7F3D0", dly: 0.24 },
+      { label: "ALBUMS", val: d.uniqueAlbums, col: "#6EE7B7", dly: 0.36 }
+    ];
+    counters.forEach((c, i) => {
+      const cp = this.easeOutBack((localT - c.dly) / 0.5);
+      const cx = 210 + i * 330;
+      ctx.save(); ctx.translate(cx, 675); ctx.scale(Math.max(0.75, cp), Math.max(0.75, cp));
+      ctx.globalAlpha = this.clamp01(cp * 1.3);
+      ctx.textAlign = "center";
+      ctx.fillStyle = c.col; ctx.font = `800 62px ${DISPLAY}`;
+      ctx.fillText(formatNumber(Math.round((c.val || 0) * p)), 0, 0);
+      ctx.fillStyle = "rgba(255,255,255,0.72)"; ctx.font = `700 19px ${SANS}`;
+      this.setTracking(ctx, "3px"); ctx.fillText(c.label, 0, 55); this.setTracking(ctx, "0px");
+      ctx.restore();
+    });
+
+    const list = d.topDiscoveries?.length ? d.topDiscoveries : d.top5Songs.slice(0, 3);
+    const maxP = Math.max(1, list[0]?.discPlays || list[0]?.plays || 1);
+    list.forEach((tr, i) => {
+      const cnt = tr.discPlays || tr.plays || 0;
+      this.drawBoldRow(ctx, 845 + i * 195, i + 1, this.getArt(tr), tr.title, tr.artist || "", `${formatNumber(cnt)} plays`, cnt / maxP, "#6EE7B7", "#FFFFFF", (localT - 0.18 - i * 0.11) / 0.48, "#A7F3D0");
+    });
+  }
+
+  // SCENE 13: Signature Obsidian & Apple Crimson Year-in-Review Verdict Card
+  scene13Verdict(ctx, W, H, t, localT, d, m) {
+    ctx.fillStyle = "#09090B"; ctx.fillRect(0, 0, W, H);
+    this.drawArchitecturalShapes(ctx, W, H, t, "rgba(250,36,60,0.12)", "rgba(255,255,255,0.04)", "arches");
+    this.drawWaveRibbons(ctx, W, H, t * 0.65, ["rgba(250,36,60,0.22)", "rgba(251,113,133,0.12)"], 64, 0.85, -0.2);
+
+    const cardPop = this.easeOutBack(localT / 0.58);
+    const px = 68, py = 235, pw = W - 136, ph = 1340;
+    ctx.save();
+    ctx.translate(W / 2, py + ph / 2);
+    ctx.scale(0.9 + 0.1 * cardPop, 0.9 + 0.1 * cardPop);
+    ctx.translate(-W / 2, -(py + ph / 2));
+
+    ctx.fillStyle = "rgba(16, 16, 22, 0.96)";
+    ctx.beginPath(); ctx.roundRect(px, py, pw, ph, 40); ctx.fill();
+    ctx.strokeStyle = "rgba(250, 36, 60, 0.35)"; ctx.lineWidth = 2; ctx.stroke();
+
+    ctx.save(); ctx.beginPath(); ctx.roundRect(px, py, pw, ph, 40); ctx.clip();
+    const sx = ((localT * 320) % 1600) - 300;
+    const foil = ctx.createLinearGradient(px + sx, py, px + 280 + sx, py + ph);
+    foil.addColorStop(0, "rgba(255,255,255,0)"); foil.addColorStop(0.5, "rgba(255,255,255,0.07)"); foil.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = foil; ctx.fillRect(px, py, pw, ph);
+    ctx.restore();
+
+    ctx.textAlign = "center"; ctx.fillStyle = "#FB7185"; ctx.font = `800 20px ${SANS}`;
+    this.setTracking(ctx, "4px");
+    ctx.fillText(`MUSTATS REPLAY ${d.yearLabel}`, W / 2, py + 58);
+    this.setTracking(ctx, "0px");
+
+    const topA = d.top5Artists[0] || { name: "Top Artist" };
+    this.drawArt(ctx, this.getArt(d.topSong), W / 2 - 145, py + 95, 196, 196, 26, 1, d.topSong.title, "rgba(255,255,255,0.28)");
+    this.drawArt(ctx, this.portraitCache.get(topA.name), W / 2 - 15, py + 115, 168, 168, 84, 1, topA.name, "#FA243C");
+
+    const archTitle = this.script?.archetypeTitle || "The Midnight Archivist";
+    this.fitText(ctx, archTitle, pw - 90, 58, 34, DISPLAY, 700);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fillText(archTitle, W / 2, py + 350);
+    ctx.fillStyle = "#FB7185"; ctx.font = `800 30px ${DISPLAY}`;
+    ctx.fillText(`${formatNumber(m.totalPlays)} plays · ${formatNumber(m.totalHours)} hrs · ${m.activeDaysPct}% active`, W / 2, py + 412);
+
+    ctx.fillStyle = "rgba(255,255,255,0.10)"; ctx.fillRect(px + 48, py + 460, pw - 96, 1.5);
+
+    ctx.textAlign = "left"; ctx.fillStyle = "#FB7185"; ctx.font = `800 20px ${SANS}`;
+    ctx.fillText("TOP ARTISTS", px + 48, py + 510); ctx.fillText("TOP SONGS", 555, py + 510);
+    ctx.font = `700 25px ${SANS}`;
+    d.top5Artists.slice(0, 5).forEach((a, i) => {
+      const rp = this.easeOutExpo((localT - 0.16 - i * 0.06) / 0.42);
+      ctx.save(); ctx.globalAlpha = this.clamp01(rp); ctx.fillStyle = "#FFFFFF";
+      ctx.fillText(this.truncateText(ctx, `${i + 1}. ${a?.name || ""}`, 405), px + 48 + (1 - rp) * 24, py + 564 + i * 56);
+      ctx.restore();
+    });
+    d.top5Songs.slice(0, 5).forEach((s, i) => {
+      const rp = this.easeOutExpo((localT - 0.16 - i * 0.06) / 0.42);
+      ctx.save(); ctx.globalAlpha = this.clamp01(rp); ctx.fillStyle = "#FFFFFF";
+      ctx.fillText(this.truncateText(ctx, `${i + 1}. ${s?.title || ""}`, 405), 555 + (1 - rp) * 24, py + 564 + i * 56);
+      ctx.restore();
+    });
+
+    const boxY = py + 875, boxW = (pw - 126) / 2, boxH = 128;
+    const recaps = [
+      { lbl: "NEW DISCOVERIES", val: formatNumber(d.newDiscoveriesCount || d.uniqueSongs), sub: `${d.newPlayPct}% new finds`, col: "#FFFFFF" },
+      { lbl: "UNIQUE CREATORS", val: formatNumber(d.uniqueArtists), sub: `${formatNumber(d.uniqueAlbums)} albums`, col: "#FDA4AF" },
+      { lbl: "FINISH RATE", val: `${d.finishRate}%`, sub: `Peak ${formatNaturalHour(m.peakHour)}`, col: "#FFFFFF" },
+      { lbl: "BEST STREAK", val: `${m.longestStreak?.days || 0}d`, sub: `${d.peakWeekdayName}s peak`, col: "#FA243C" }
+    ];
+    recaps.forEach((rc, i) => {
+      const rp = this.easeOutBack((localT - 0.35 - i * 0.08) / 0.45);
+      const col = i % 2, row = Math.floor(i / 2);
+      const rx = px + 48 + col * (boxW + 30);
+      const ry = boxY + row * (boxH + 18);
+      ctx.save();
+      ctx.globalAlpha = this.clamp01(rp);
+      ctx.fillStyle = "rgba(255,255,255,0.04)";
+      ctx.beginPath(); ctx.roundRect(rx, ry, boxW, boxH, 20); ctx.fill();
+      ctx.textAlign = "left";
+      ctx.fillStyle = "rgba(255,255,255,0.52)"; ctx.font = `700 17px ${SANS}`;
+      ctx.fillText(rc.lbl, rx + 22, ry + 32);
+      ctx.fillStyle = rc.col; ctx.font = `800 40px ${DISPLAY}`;
+      ctx.fillText(rc.val, rx + 22, ry + 76);
+      ctx.fillStyle = "rgba(255,255,255,0.68)"; ctx.font = `600 18px ${SANS}`;
+      ctx.fillText(rc.sub, rx + 22, ry + 110);
+      ctx.restore();
+    });
+
+    ctx.textAlign = "center"; ctx.fillStyle = "#FDA4AF"; ctx.font = `700 22px ${SANS}`;
+    ctx.fillText(`${d.top5Genres[0]?.name || "Music"} · ${d.topCountries[0]?.country || "Global"}`, W / 2, py + 1205);
+    if (this.script?.archetypeTagline) {
+      this.fitText(ctx, this.script.archetypeTagline, pw - 110, 30, 20, SERIF_ITALIC, 400);
+      ctx.fillStyle = "rgba(255,255,255,0.78)";
+      ctx.fillText(this.script.archetypeTagline, W / 2, py + 1272);
+    }
+    ctx.restore();
+  }
+
+  exportPng() {
     const canvas = document.getElementById("rv-canvas");
-    if (!canvas) return null;
-    const prevW = canvas.width, prevH = canvas.height;
-    canvas.width = 1080;
-    canvas.height = 1920;
-    this.renderFrame(time, true);
-    const dataUrl = canvas.toDataURL("image/png");
-    canvas.width = prevW;
-    canvas.height = prevH;
-    return { canvas, dataUrl };
+    if (!canvas) return;
+    const pw = canvas.width, ph = canvas.height;
+    canvas.width = 1080; canvas.height = 1920;
+    this.renderFrame(TOTAL_DURATION, true);
+    try {
+      const a = document.createElement("a");
+      a.download = `mustats-replay-${this.data.yearLabel}.png`;
+      a.href = canvas.toDataURL("image/png");
+      a.click();
+    } catch (_) {}
+    canvas.width = pw; canvas.height = ph;
   }
 
   exportVideo() {
     const canvas = document.getElementById("rv-canvas");
     const label = document.getElementById("rv-export-label");
-    if (!canvas || typeof MediaRecorder === "undefined" || !canvas.captureStream) {
-      this.exportPng();
-      return;
-    }
+    if (!canvas || typeof MediaRecorder === "undefined" || !canvas.captureStream) { this.exportPng(); return; }
     try {
       const stream = canvas.captureStream(60);
-      const mime = MediaRecorder.isTypeSupported("video/mp4") ? "video/mp4" : "video/webm;codecs=vp9";
-      const recorder = new MediaRecorder(stream, { mimeType: mime });
+      const mime = ["video/mp4", "video/webm;codecs=vp9", "video/webm"].find(m => MediaRecorder.isTypeSupported?.(m)) || "video/webm";
+      const rec = new MediaRecorder(stream, { mimeType: mime });
+      this._activeRecorder = rec;
       const chunks = [];
-      recorder.ondataavailable = e => { if (e.data.size > 0) chunks.push(e.data); };
-      recorder.onstop = () => {
+      rec.ondataavailable = e => { if (e.data.size > 0) chunks.push(e.data); };
+      rec.onstop = () => {
+        this._activeRecorder = null;
+        if (!chunks.length) return;
         const blob = new Blob(chunks, { type: mime });
-        const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
-        a.href = url;
+        a.href = URL.createObjectURL(blob);
         a.download = `mustats-replay-${this.data.yearLabel}.${mime.includes("mp4") ? "mp4" : "webm"}`;
         a.click();
-        URL.revokeObjectURL(url);
         if (label) label.textContent = "Download Video";
       };
-      this.currentTime = 0;
-      this.isPlaying = true;
-      recorder.start();
+      this.currentTime = 0; this.isPlaying = true;
+      rec.start();
       if (label) label.textContent = "Recording (10s)…";
-      setTimeout(() => { if (recorder.state === "recording") recorder.stop(); }, 10000);
-    } catch (_) {
-      this.exportPng();
-    }
-  }
-
-  exportPng() {
-    try {
-      const snap = this.renderFullResSnapshot(TOTAL_DURATION);
-      if (!snap) return;
-      const a = document.createElement("a");
-      a.download = `mustats-replay-${this.data.yearLabel}.png`;
-      a.href = snap.dataUrl;
-      a.click();
-    } catch (_) {}
+      setTimeout(() => { if (rec.state === "recording") rec.stop(); }, 10000);
+    } catch (_) { this.exportPng(); }
   }
 
   sharePng() {
     const canvas = document.getElementById("rv-canvas");
     if (!canvas) return;
-    const prevW = canvas.width, prevH = canvas.height;
-    canvas.width = 1080;
-    canvas.height = 1920;
+    const pw = canvas.width, ph = canvas.height;
+    canvas.width = 1080; canvas.height = 1920;
     this.renderFrame(TOTAL_DURATION, true);
     try {
       canvas.toBlob(async blob => {
-        canvas.width = prevW;
-        canvas.height = prevH;
+        canvas.width = pw; canvas.height = ph;
         if (!blob) return;
         const file = new File([blob], `mustats-replay-${this.data.yearLabel}.png`, { type: "image/png" });
-        if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+        if (navigator.share && navigator.canShare?.({ files: [file] })) {
           try { await navigator.share({ title: `My ${this.data.yearLabel} MuStats Replay`, files: [file] }); return; } catch (_) {}
         }
         this.exportPng();
       }, "image/png");
     } catch (_) {
-      canvas.width = prevW;
-      canvas.height = prevH;
+      canvas.width = pw; canvas.height = ph;
       this.exportPng();
     }
   }
@@ -1708,13 +1852,10 @@ export class ReplayVideoEngine {
     this.isOpen = false;
     cancelAnimationFrame(this.rafId);
     clearTimeout(this._holdTimer);
+    if (this._activeRecorder?.state === "recording") { try { this._activeRecorder.stop(); } catch (_) {} }
     document.body.style.overflow = "";
-    if (this._keyHandler) {
-      window.removeEventListener("keydown", this._keyHandler);
-      this._keyHandler = null;
-    }
-    const modal = document.getElementById("wrapped-modal");
-    if (modal) modal.remove();
+    if (this._keyHandler) { window.removeEventListener("keydown", this._keyHandler); this._keyHandler = null; }
+    document.getElementById("wrapped-modal")?.remove();
     try { pulsePlayer.pause(); } catch (_) {}
   }
 }
