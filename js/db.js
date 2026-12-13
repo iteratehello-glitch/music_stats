@@ -263,6 +263,63 @@ export class PulseDB {
     let deltaPlaysAdded = 0;
     let newTracksCount = 0;
     const newHourlyEntries = [];
+    const deletedMonthlyKeys = [];
+
+    // Pre-scan authoritative BitChord dates so any overlapping YT Music/external entries on those dates are stripped
+    const incomingBitChordDates = new Set();
+    for (const mb of raw.listening) {
+      if (!mb || !mb.month) continue;
+      if (mb.trackDays && typeof mb.trackDays === "object") {
+        for (const [dStr, td] of Object.entries(mb.trackDays)) {
+          if (/^\d{4}-\d{2}-\d{2}$/.test(dStr) && (Number(td?.ms) > 0 || Number(td?.plays) > 0)) {
+            incomingBitChordDates.add(dStr);
+          }
+        }
+      }
+      if (mb.days && typeof mb.days === "object") {
+        for (const [dayNum, msVal] of Object.entries(mb.days)) {
+          const fullDate = `${mb.month}-${String(dayNum).padStart(2, "0")}`;
+          if (/^\d{4}-\d{2}-\d{2}$/.test(fullDate) && Number(msVal) > 0) {
+            incomingBitChordDates.add(fullDate);
+          }
+        }
+      }
+    }
+
+    if (incomingBitChordDates.size > 0) {
+      // Strip overlapping BitChord dates from non-BitChord (YT Music / Spotify / Apple) monthly records
+      for (const [k, mRec] of Array.from(monthlyMap.entries())) {
+        if (!mRec.source || mRec.source === "bitchord") continue;
+        let removedMs = 0;
+        let removedPlays = 0;
+        const daysObj = { ...(mRec.days || {}) };
+        for (const dStr of Object.keys(daysObj)) {
+          if (incomingBitChordDates.has(dStr)) {
+            removedMs += Number(daysObj[dStr]?.ms) || 0;
+            removedPlays += Number(daysObj[dStr]?.plays) || 0;
+            delete daysObj[dStr];
+          }
+        }
+        if (removedMs > 0 || removedPlays > 0) {
+          mRec.ms = Math.max(0, (Number(mRec.ms) || 0) - removedMs);
+          mRec.plays = Math.max(0, (Number(mRec.plays) || 0) - removedPlays);
+          mRec.days = daysObj;
+          if (mRec.ms <= 0 && mRec.plays <= 0 && Object.keys(daysObj).length === 0) {
+            monthlyMap.delete(k);
+            deletedMonthlyKeys.push(k);
+          } else {
+            monthlyMap.set(k, mRec);
+          }
+        }
+      }
+
+      // Reset overlapping dayLedger dates that previously belonged to non-BitChord sources
+      for (const dStr of incomingBitChordDates) {
+        if (dayLedger[dStr] && dayLedger[dStr].source && dayLedger[dStr].source !== "bitchord") {
+          delete dayLedger[dStr];
+        }
+      }
+    }
 
     // Process every monthly bucket
     for (const monthBucket of raw.listening) {
@@ -371,6 +428,7 @@ export class PulseDB {
           compositeKey,
           month,
           trackId,
+          source: "bitchord",
           ms: Math.max(oldMs, newMs),
           plays: Math.max(oldPlays, newPlays),
           last: Math.max(oldLast, newLast),
@@ -470,6 +528,11 @@ export class PulseDB {
     // Write tracks
     for (const track of tracksMap.values()) {
       tracksStore.put(track);
+    }
+
+    // Delete emptied external monthly records replaced by authoritative BitChord dates
+    for (const delKey of deletedMonthlyKeys) {
+      monthlyStore.delete(delKey);
     }
 
     // Write monthly records
@@ -699,12 +762,13 @@ export class PulseDB {
       mRec.days[ev.dateStr].plays += pCount;
       monthlyMap.set(compositeKey, mRec);
 
-      if (!dayLedger[ev.dateStr]) dayLedger[ev.dateStr] = { ms: 0, plays: 0 };
+      if (!dayLedger[ev.dateStr]) dayLedger[ev.dateStr] = { ms: 0, plays: 0, source: sourceLabel };
       dayLedger[ev.dateStr].ms += ev.durationMs;
       dayLedger[ev.dateStr].plays += pCount;
+      if (!dayLedger[ev.dateStr].source) dayLedger[ev.dateStr].source = sourceLabel;
 
       if (!monthLedger[ev.monthStr]) {
-        monthLedger[ev.monthStr] = { month: ev.monthStr, ms: 0, plays: 0, hours: new Array(24).fill(0) };
+        monthLedger[ev.monthStr] = { month: ev.monthStr, ms: 0, plays: 0, hours: new Array(24).fill(0), source: sourceLabel };
       }
       if (!Array.isArray(monthLedger[ev.monthStr].hours) || monthLedger[ev.monthStr].hours.length !== 24) {
         monthLedger[ev.monthStr].hours = new Array(24).fill(0);

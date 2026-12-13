@@ -359,3 +359,143 @@ export async function parseAndConvertAppleMusicCsv(fileOrText, options = {}, onP
     events
   };
 }
+
+// ============================================================================
+// FULL APPLE MUSIC PRIVACY FOLDER IMPORTER
+// Reads the entire unzipped Apple Music Activity / Apple_Media_Services folder:
+//   - Apple Music Play Activity.csv (exact timestamps, UTC offset, ms, skips)
+//   - Apple Music - Play History Daily Tracks.csv (fills any uncovered dates)
+//   - Apple Music Library Tracks.json / CSV (enriches genres, albums, years)
+// ============================================================================
+
+export async function parseAndConvertAppleMusicFolder(filesInput, options = {}, onProgress = null) {
+  const fileArr = Array.from(filesInput || []).filter(Boolean);
+  if (fileArr.length === 0) {
+    throw new Error("Please select your unzipped Apple Music Activity folder.");
+  }
+
+  const getPath = (f) => String(f.webkitRelativePath || f.name || "").toLowerCase();
+  const nonZip = fileArr.filter(f => !getPath(f).endsWith(".zip"));
+  if (nonZip.length === 0) {
+    throw new Error("Please unzip Apple_Media_Services.zip first and select the extracted Apple Music folder.");
+  }
+
+  // Classify relevant files inside the Apple Music export folder
+  const libraryJsonFiles = nonZip.filter(f => getPath(f).includes("library") && getPath(f).endsWith(".json"));
+  const playActivityFiles = nonZip.filter(f => {
+    const p = getPath(f);
+    return p.endsWith(".csv") && (p.includes("play activity") || p.includes("play_activity"));
+  });
+  const dailyHistoryFiles = nonZip.filter(f => {
+    const p = getPath(f);
+    return p.endsWith(".csv") && !playActivityFiles.includes(f) && (p.includes("daily tracks") || p.includes("play history") || p.includes("recently played"));
+  });
+  const fallbackCsvs = (!playActivityFiles.length && !dailyHistoryFiles.length)
+    ? nonZip.filter(f => getPath(f).endsWith(".csv"))
+    : [];
+
+  if (!playActivityFiles.length && !dailyHistoryFiles.length && !fallbackCsvs.length && !libraryJsonFiles.length) {
+    throw new Error("No Apple Music play history files found in this folder. Select the extracted 'Apple Music Activity' or 'Apple_Media_Services' folder.");
+  }
+
+  // 1. Build enrichment map from Apple Music Library Tracks.json (genre, album, release year)
+  const metaMap = new Map();
+  for (const jf of libraryJsonFiles) {
+    try {
+      const parsed = JSON.parse(await jf.text());
+      const items = Array.isArray(parsed) ? parsed : (parsed?.tracks || parsed?.items || []);
+      for (const item of items) {
+        const title = String(item?.Title || item?.title || item?.["Song Name"] || "").trim();
+        const artist = String(item?.Artist || item?.artist || item?.["Artist Name"] || "").trim();
+        if (!title) continue;
+        const tok = smartTokenizeArtists(artist || "Unknown Artist");
+        const cKey = getCanonicalSongKey(title, tok.primaryArtist);
+        metaMap.set(cKey, {
+          album: String(item?.Album || item?.album || "").trim(),
+          genre: String(item?.Genre || item?.genre || "").trim(),
+          releaseYear: Number(item?.Year || item?.year || item?.["Release Year"]) || null
+        });
+      }
+    } catch (_) { /* skip unreadable metadata JSON gracefully */ }
+  }
+
+  // 2. Parse primary Play Activity CSVs first (highest fidelity with timestamps & UTC offsets)
+  const mergedEvents = [];
+  const coveredDates = new Set();
+  const seenEventIds = new Set();
+  let totalRaw = 0;
+  let processedFiles = 0;
+  const allTargets = [...playActivityFiles, ...dailyHistoryFiles, ...fallbackCsvs];
+  const totalTargets = Math.max(1, allTargets.length);
+
+  const ingestFile = async (file, isSecondary) => {
+    try {
+      const res = await parseAndConvertAppleMusicCsv(file, { fileName: file.name }, (prog) => {
+        if (typeof onProgress === "function") {
+          const base = (processedFiles / totalTargets) * 100;
+          const span = (1 / totalTargets) * (prog?.pct || 0);
+          onProgress({ pct: Math.min(99, Math.round(base + span)), processed: processedFiles + 1, total: totalTargets });
+        }
+      });
+      totalRaw += res.totalRaw || 0;
+      for (const ev of res.events || []) {
+        if (isSecondary && ev.dateStr && coveredDates.has(ev.dateStr)) continue;
+        if (seenEventIds.has(ev.ytmEventId)) continue;
+        seenEventIds.add(ev.ytmEventId);
+
+        const meta = metaMap.get(ev.canonicalKey);
+        if (meta) {
+          if ((!ev.album || ev.album === "Apple Music") && meta.album) ev.album = meta.album;
+          if (!ev.genre && meta.genre) ev.genre = meta.genre;
+          if (!ev.releaseYear && meta.releaseYear) ev.releaseYear = meta.releaseYear;
+        }
+        if (!isSecondary && ev.dateStr) coveredDates.add(ev.dateStr);
+        mergedEvents.push(ev);
+      }
+    } catch (_) { /* skip unrelated CSVs inside the folder */ }
+    processedFiles++;
+  };
+
+  for (const f of playActivityFiles) await ingestFile(f, false);
+  for (const f of dailyHistoryFiles) await ingestFile(f, true);
+  for (const f of fallbackCsvs) await ingestFile(f, false);
+
+  if (typeof onProgress === "function") {
+    onProgress({ pct: 100, processed: totalTargets, total: totalTargets });
+  }
+
+  if (mergedEvents.length === 0) {
+    throw new Error("Could not extract any valid Apple Music plays from the selected folder. Make sure it contains 'Apple Music Play Activity.csv' or 'Play History Daily Tracks.csv'.");
+  }
+
+  const uniqueMap = new Map();
+  let minTs = Infinity, maxTs = 0, validPlaysCount = 0;
+  for (const ev of mergedEvents) {
+    const p = Math.max(1, Number(ev.playCount) || 1);
+    validPlaysCount += p;
+    if (ev.tsMs < minTs) minTs = ev.tsMs;
+    if (ev.tsMs > maxTs) maxTs = ev.tsMs;
+    const prev = uniqueMap.get(ev.canonicalKey) || { title: ev.title, artist: ev.artist, plays: 0, ms: 0 };
+    prev.plays += p;
+    prev.ms += ev.durationMs || 0;
+    uniqueMap.set(ev.canonicalKey, prev);
+  }
+
+  const fmtMonth = (ts) => {
+    const d = new Date(ts);
+    return `${MONTHS_SHORT[d.getMonth()]} ${d.getFullYear()}`;
+  };
+  const usedCount = playActivityFiles.length + dailyHistoryFiles.length + fallbackCsvs.length + libraryJsonFiles.length;
+
+  return {
+    source: "Apple Music",
+    sourceFileName: `Apple Music Folder (${usedCount} file${usedCount === 1 ? "" : "s"})`,
+    totalRaw,
+    filteredOutCount: Math.max(0, totalRaw - mergedEvents.length),
+    validPlaysCount,
+    uniqueSongsCount: uniqueMap.size,
+    dateRangeLabel: `${fmtMonth(minTs)} – ${fmtMonth(maxTs)}`,
+    topPreviewTracks: Array.from(uniqueMap.values()).sort((a, b) => b.plays - a.plays || b.ms - a.ms).slice(0, 3),
+    events: mergedEvents
+  };
+}

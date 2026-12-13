@@ -12,12 +12,12 @@ import { pulseDB } from "./db.js";
 import { PulseAnalytics } from "./analytics.js";
 import { artEngine } from "./art-engine.js";
 import { pulsePlayer } from "./player.js";
-import { replayVideo } from "./replay-video.js?v=20261213t";
+import { replayVideo } from "./replay-video.js?v=20261213v";
 import { icon } from "./icons.js";
 import { gdriveSync } from "./gdrive-sync.js";
 import { generateDemoArchiveState } from "./sample-archive.js";
 import { parseAndConvertYouTubeTakeout } from "./ytmusic-importer.js?v=20261213k";
-import { parseAndConvertSpotifyExport, parseAndConvertAppleMusicCsv } from "./streaming-importers.js?v=20261213m";
+import { parseAndConvertSpotifyExport, parseAndConvertAppleMusicCsv, parseAndConvertAppleMusicFolder } from "./streaming-importers.js?v=20261213v";
 import { formatMonthLabel, formatMonthFull, formatMonthCompact, formatDateFull, formatHour12, formatNumber, pluralize, setTimeFormatPreference } from "./formatters.js";
 import { settingsManager, ACCENT_PRESETS } from "./settings.js?v=20261213n";
 
@@ -6024,22 +6024,22 @@ class BitChordPulseApp {
       apple: {
         themeCls: "theme-apple",
         title: "Import from Apple Music",
-        sub: "Client-side converter for Apple Privacy Play Activity CSV",
+        sub: "Client-side converter for your full Apple Music Activity folder",
         guideHeading: "How to Export from Apple Privacy",
         portalLabel: "Open Apple Privacy",
         portalUrl: "https://privacy.apple.com/",
-        accept: ".csv,text/csv",
-        multiple: false,
-        dropTitle: "Drop <code>Apple Music Play Activity.csv</code> here or tap to browse",
-        dropSub: "Also supports Apple Music - Play History Daily Tracks.csv",
+        accept: ".csv,.json,text/csv,application/json",
+        multiple: true,
+        isFolder: true,
+        dropTitle: "Click to select your <code>Apple Music Activity</code> folder",
+        dropSub: "Imports Play Activity, Daily History & Library Tracks together locally",
         iconSvg: `<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="6" fill="#FA243C"/><path d="M9.5 16.5V8.6l7.5-1.5v7.9" fill="none" stroke="#FFFFFF" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><circle cx="7.8" cy="16.5" r="2" fill="#FFFFFF"/><circle cx="15.3" cy="15" r="2" fill="#FFFFFF"/></svg>`,
         steps: [
           `<strong>Open Apple Privacy:</strong> Go to <code>privacy.apple.com</code> and sign in with your Apple Account.`,
           `<strong>Request Copy:</strong> Select <strong>Request a copy of your data</strong>.`,
           `<strong>Check Media Services:</strong> Select <strong>Apple Media Services information</strong> and click <strong>Continue</strong>.`,
           `<strong>Download &amp; Unzip:</strong> When Apple emails you, download and unzip <code>Apple_Media_Services.zip</code>.`,
-          `<strong>Open Activity Folder:</strong> Navigate into <code>Apple Music Activity /</code>.`,
-          `<strong>Upload Below:</strong> Select <code>Apple Music Play Activity.csv</code> (UTC offsets &amp; skips are normalized locally).`
+          `<strong>Select the Full Folder Below:</strong> Pick the entire <code>Apple Music Activity</code> folder (or <code>Apple_Media_Services</code>) so play logs, daily history, and library metadata are all read together.`
         ]
       }
     };
@@ -6138,7 +6138,7 @@ class BitChordPulseApp {
         if (activeSource === "spotify") {
           res = await parseAndConvertSpotifyExport(files, { fileName: files[0].name }, onProg);
         } else if (activeSource === "apple") {
-          res = await parseAndConvertAppleMusicCsv(files[0], { fileName: files[0].name }, onProg);
+          res = await parseAndConvertAppleMusicFolder(files, {}, onProg);
         } else {
           res = await parseAndConvertYouTubeTakeout(
             files[0],
@@ -6195,10 +6195,20 @@ class BitChordPulseApp {
       }
     };
 
+    const appleFolderInput = document.getElementById("apple-folder-input");
+    const triggerSourcePicker = () => {
+      if (activeSource === "apple" && appleFolderInput) {
+        appleFolderInput.value = "";
+        appleFolderInput.click();
+      } else {
+        ytmFileInput?.click();
+      }
+    };
+
     if (ytmDropzone && ytmFileInput) {
-      ytmDropzone.addEventListener("click", () => ytmFileInput.click());
+      ytmDropzone.addEventListener("click", triggerSourcePicker);
       ytmDropzone.addEventListener("keydown", e => {
-        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); ytmFileInput.click(); }
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); triggerSourcePicker(); }
       });
       ytmDropzone.addEventListener("dragover", e => { e.preventDefault(); ytmDropzone.classList.add("drag-hover"); });
       ytmDropzone.addEventListener("dragleave", () => ytmDropzone.classList.remove("drag-hover"));
@@ -6209,6 +6219,9 @@ class BitChordPulseApp {
         if (e.dataTransfer?.files?.length) runSourceParse(e.dataTransfer.files);
       });
       ytmFileInput.addEventListener("change", e => {
+        if (e.target.files?.length) runSourceParse(e.target.files);
+      });
+      appleFolderInput?.addEventListener("change", e => {
         if (e.target.files?.length) runSourceParse(e.target.files);
       });
     }
