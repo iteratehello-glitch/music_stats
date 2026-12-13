@@ -273,9 +273,10 @@ export class PulseDB {
       if (monthBucket.trackDays && typeof monthBucket.trackDays === "object") {
         for (const [dateStr, td] of Object.entries(monthBucket.trackDays)) {
           if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) continue;
-          if (!dayLedger[dateStr]) dayLedger[dateStr] = { ms: 0, plays: 0 };
+          if (!dayLedger[dateStr]) dayLedger[dateStr] = { ms: 0, plays: 0, source: "bitchord" };
           dayLedger[dateStr].ms = Math.max(dayLedger[dateStr].ms, Number(td.ms) || 0);
           dayLedger[dateStr].plays = Math.max(dayLedger[dateStr].plays, Number(td.plays) || 0);
+          dayLedger[dateStr].source = "bitchord";
         }
       }
 
@@ -285,8 +286,9 @@ export class PulseDB {
           const fullDate = `${month}-${String(dayNum).padStart(2, "0")}`;
           if (!/^\d{4}-\d{2}-\d{2}$/.test(fullDate)) continue;
           const numMs = Number(msVal) || 0;
-          if (!dayLedger[fullDate]) dayLedger[fullDate] = { ms: 0, plays: 0 };
+          if (!dayLedger[fullDate]) dayLedger[fullDate] = { ms: 0, plays: 0, source: "bitchord" };
           dayLedger[fullDate].ms = Math.max(dayLedger[fullDate].ms, numMs);
+          dayLedger[fullDate].source = "bitchord";
           if (dayLedger[fullDate].plays === 0 && numMs > 0) {
             dayLedger[fullDate].plays = Math.max(1, Math.round(numMs / 210000));
           }
@@ -310,9 +312,10 @@ export class PulseDB {
         : null;
 
       if (!monthLedger[month]) {
-        monthLedger[month] = { month, ms: 0, plays: 0, hours: hoursArr };
+        monthLedger[month] = { month, ms: 0, plays: 0, hours: hoursArr, source: "bitchord" };
       }
       monthLedger[month].ms = Math.max(monthLedger[month].ms, monthDaysSum);
+      monthLedger[month].source = "bitchord";
       if (hoursArr) {
         monthLedger[month].hours = hoursArr;
       }
@@ -606,14 +609,29 @@ export class PulseDB {
       if (t.canonicalKey) canonicalToId.set(t.canonicalKey, t.id);
     });
 
+    // Build set of dates already covered by authoritative BitChord backups to prevent doubling
+    const bitchordDates = new Set();
+    for (const [dKey, dVal] of Object.entries(dayLedger)) {
+      if (dVal && dVal.source === "bitchord" && (Number(dVal.ms) > 0 || Number(dVal.plays) > 0)) {
+        bitchordDates.add(dKey);
+      }
+    }
     const monthlyMap = new Map();
     existingMonthlyArr.forEach(m => {
       monthlyMap.set(m.compositeKey, { ...m, days: { ...(m.days || {}) } });
+      if (!m.source || m.source === "bitchord") {
+        for (const [dKey, dVal] of Object.entries(m.days || {})) {
+          if ((Number(dVal?.ms) > 0) || (Number(dVal?.plays) > 0)) {
+            bitchordDates.add(dKey);
+          }
+        }
+      }
     });
 
     let newTracksCount = 0;
     let deltaMsAdded = 0;
     let deltaPlaysAdded = 0;
+    let skippedBitChordOverlap = 0;
     let maxEventTs = 0;
     const newHourlyEntries = [];
     const touchedIds = new Set();
@@ -621,6 +639,12 @@ export class PulseDB {
     for (const ev of events) {
       if (!ev?.ytmEventId || importedSet.has(ev.ytmEventId)) continue;
       importedSet.add(ev.ytmEventId);
+
+      // Skip dates already owned by authoritative BitChord logs to avoid doubling time/plays
+      if (ev.dateStr && bitchordDates.has(ev.dateStr)) {
+        skippedBitChordOverlap++;
+        continue;
+      }
 
       const pCount = Math.max(1, Number(ev.playCount) || 1);
       if (ev.tsMs > maxEventTs) maxEventTs = ev.tsMs;
@@ -665,7 +689,7 @@ export class PulseDB {
       const compositeKey = `${ev.monthStr}__${trackId}`;
       let mRec = monthlyMap.get(compositeKey);
       if (!mRec) {
-        mRec = { compositeKey, month: ev.monthStr, trackId, ms: 0, plays: 0, last: ev.tsMs, days: {} };
+        mRec = { compositeKey, month: ev.monthStr, trackId, source: ev.source || sourceLabel, ms: 0, plays: 0, last: ev.tsMs, days: {} };
       }
       mRec.ms += ev.durationMs;
       mRec.plays += pCount;

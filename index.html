@@ -22,7 +22,7 @@
  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
  <link rel="preconnect" href="https://is1-ssl.mzstatic.com" crossorigin />
  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
- <link rel="stylesheet" href="css/style.css?v=20261213s" />
+ <link rel="stylesheet" href="css/style.css?v=20261213t" />
  <script>
   (function(){try{var raw=localStorage.getItem("mustats_settings_v1");if(!raw)return;var s=JSON.parse(raw);var r=document.documentElement;var m=s&&s.theme&&s.theme.mode==="light"?"light":"dark";var a=(s&&s.theme&&s.theme.accent)||"crimson";var map={crimson:"#FA243C",indigo:"#6366F1",emerald:"#10B981",amber:"#F59E0B",cyan:"#06B6D4",violet:"#A855F7",multi:"#FA243C"};var hex=a==="custom"?(s.theme.customColor||"#EC4899"):(map[a]||"#FA243C");r.setAttribute("data-theme",m);r.setAttribute("data-accent",a);r.style.setProperty("--accent-crimson",hex);if(s&&s.data&&s.data.reducedMotion)r.classList.add("reduce-motion");}catch(e){}})();
  </script>
@@ -257,12 +257,15 @@
               <div class="yearly-pills-strip" id="global-yearly-pills-strip"></div>
             </div>
 
-            <!-- Monthly Subnav -->
-            <div class="subnav-time-bar hidden" id="subnav-monthly-bar">
+            <!-- Monthly Subnav (Compact Hierarchical Month/Year Picker) -->
+            <div class="subnav-time-bar hidden" id="subnav-monthly-bar" style="justify-content:center; gap:8px;">
               <button class="stepper-nav-btn" id="btn-global-month-prev" title="Previous Month" aria-label="Previous Month"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg></button>
-              <div class="months-pill-strip" id="global-months-pill-strip"></div>
+              <button class="custom-range-trigger" id="global-month-cal-btn" type="button" title="Select Month & Year">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                <span id="global-month-cal-label">Select Month</span>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+              </button>
               <button class="stepper-nav-btn" id="btn-global-month-next" title="Next Month" aria-label="Next Month"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></button>
-              <select class="nav-jump-select" id="global-month-jump-select" title="Jump to any Month & Year"></select>
             </div>
 
             <!-- Custom Range Subnav (Single-Calendar Range Picker) -->
@@ -1842,7 +1845,7 @@
   </div>
 
  <!-- Main ES Module Script Entrypoint -->
- <script type="module" src="js/app.js?v=20261213s"></script>
+ <script type="module" src="js/app.js?v=20261213t"></script>
 
 </body>
 </html>

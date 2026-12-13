@@ -12,7 +12,7 @@ import { pulseDB } from "./db.js";
 import { PulseAnalytics } from "./analytics.js";
 import { artEngine } from "./art-engine.js";
 import { pulsePlayer } from "./player.js";
-import { replayVideo } from "./replay-video.js?v=20261213s";
+import { replayVideo } from "./replay-video.js?v=20261213t";
 import { icon } from "./icons.js";
 import { gdriveSync } from "./gdrive-sync.js";
 import { generateDemoArchiveState } from "./sample-archive.js";
@@ -1007,6 +1007,11 @@ class BitChordPulseApp {
       btn.style.cursor = canNext ? "pointer" : "not-allowed";
       btn.onclick = () => this.rollMonthly(1);
     });
+
+    const monthCalLabel = document.getElementById("global-month-cal-label");
+    if (monthCalLabel && this.selectedMonth) {
+      monthCalLabel.textContent = this.formatMonthName(this.selectedMonth);
+    }
 
     const monthJumpSelect = document.getElementById("global-month-jump-select");
     if (monthJumpSelect && this.availableMonths && this.availableMonths.length > 0) {
@@ -5865,6 +5870,7 @@ class BitChordPulseApp {
     // Shared Hierarchical Calendar Picker (Custom Range & Daily)
     const calTrigger = document.getElementById("custom-range-trigger");
     const dayCalBtn = document.getElementById("global-day-cal-btn");
+    const monthCalBtn = document.getElementById("global-month-cal-btn");
     const calPopover = document.getElementById("custom-range-popover");
     const calMonthBtn = document.getElementById("custom-cal-month-label");
     const calPrev = document.getElementById("custom-cal-prev");
@@ -5873,7 +5879,7 @@ class BitChordPulseApp {
     const openUnifiedCal = (mode, anchorIso) => {
       if (!calPopover) return;
       this._calMode = mode;
-      this._calLevel = "days";
+      this._calLevel = mode === "month" ? "months" : "days";
       this._pendingRangeStart = null;
       if (anchorIso) {
         const dt = new Date(anchorIso + "T00:00:00");
@@ -5901,9 +5907,20 @@ class BitChordPulseApp {
       e.stopPropagation();
       openUnifiedCal("single", this.selectedDayDate || this.availableDays?.[this.availableDays.length - 1]);
     });
+    monthCalBtn?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const anchorYm = this.selectedMonth && /^\d{4}-\d{2}$/.test(this.selectedMonth)
+        ? this.selectedMonth
+        : (this.availableMonths?.[this.availableMonths.length - 1] || "2026-12");
+      openUnifiedCal("month", `${anchorYm}-01`);
+    });
     calMonthBtn?.addEventListener("click", (e) => {
       e.stopPropagation();
-      this._calLevel = this._calLevel === "days" ? "months" : (this._calLevel === "months" ? "years" : "days");
+      if (this._calMode === "month") {
+        this._calLevel = this._calLevel === "months" ? "years" : "months";
+      } else {
+        this._calLevel = this._calLevel === "days" ? "months" : (this._calLevel === "months" ? "years" : "days");
+      }
       this.renderCustomRangeCalendar();
     });
     calPrev?.addEventListener("click", (e) => {
@@ -5930,7 +5947,7 @@ class BitChordPulseApp {
     });
     document.addEventListener("click", (e) => {
       if (calPopover && !calPopover.classList.contains("hidden")) {
-        if (!calPopover.contains(e.target) && !calTrigger?.contains(e.target) && !dayCalBtn?.contains(e.target)) {
+        if (!calPopover.contains(e.target) && !calTrigger?.contains(e.target) && !dayCalBtn?.contains(e.target) && !monthCalBtn?.contains(e.target)) {
           calPopover.classList.add("hidden");
           calTrigger?.setAttribute("aria-expanded", "false");
           this._pendingRangeStart = null;
@@ -6842,7 +6859,14 @@ class BitChordPulseApp {
       grid.querySelectorAll("[data-cal-month]").forEach(btn => {
         btn.onclick = (e) => {
           e.stopPropagation();
-          this._calViewMonth = parseInt(btn.getAttribute("data-cal-month"), 10);
+          const chosenM = parseInt(btn.getAttribute("data-cal-month"), 10);
+          this._calViewMonth = chosenM;
+          if (mode === "month") {
+            const ym = `${y}-${String(chosenM + 1).padStart(2, "0")}`;
+            this.selectMonth(ym);
+            document.getElementById("custom-range-popover")?.classList.add("hidden");
+            return;
+          }
           this._calLevel = "days";
           this.renderCustomRangeCalendar();
         };

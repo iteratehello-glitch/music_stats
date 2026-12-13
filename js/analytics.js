@@ -2179,10 +2179,10 @@ export class PulseAnalytics {
       for (const [dKey, dVal] of Object.entries(filteredState.dates)) {
         const ms = Number(dVal?.ms || 0);
         const pl = Number(dVal?.plays || 0);
-        const better = this.prefs.rankBy === "plays"
-          ? (pl > marathon.plays || (pl === marathon.plays && ms > marathon.ms))
-          : (ms > marathon.ms);
-        if (better) marathon = { date: dKey, ms, plays: pl };
+        // Biggest Listening Day (marathonDay) is always ranked by total listening time (ms)
+        if (ms > marathon.ms || (ms === marathon.ms && pl > marathon.plays)) {
+          marathon = { date: dKey, ms, plays: pl };
+        }
       }
     } else {
       for (const [dKey, ms] of dateTotals.entries()) {

@@ -1296,7 +1296,7 @@ export class ReplayVideoEngine {
     const mins = bd?.mins || Math.round(Number(m.marathonDay?.hours || 6.5) * 60);
     const hrs = bd?.hours || Number(m.marathonDay?.hours || 6.5);
     const loopRec = m.loopRecord || { count: 0, date: marDate, song: d.topSong?.title || "your anthem" };
-    this.drawPosterHeader(ctx, "BIGGEST LISTENING DAY", marDate, "You couldn't stop hitting replay", localT, "#FFFFFF", "#FEF3C7", 245);
+    this.drawPosterHeader(ctx, "BIGGEST LISTENING DAY", marDate, "You couldn't stop hitting replay", localT, "#FFFFFF", "#FEF3C7", 272);
 
     const cx = W / 2, cy = 830;
     const sScale = this.clamp01(p);
